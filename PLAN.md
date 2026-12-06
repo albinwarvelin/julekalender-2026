@@ -34,7 +34,7 @@ Vi har foreløpig kommet frem til følgende:
 - Hosting: NTNUs personlige nettsidetjeneste, folk.ntnu.no.
 - Versjonskontroll: Privat GitHub-repository.
 
-NTNU tilbyr etter det vi har funnet gratis personlig webhosting med PHP og tilgang til MySQL. Dette må verifiseres mot dokumentasjonen før backend implementeres.
+Hostinggrunnlaget med PHP og MySQL er verifisert mot NTNUs dokumentasjon og med en manuell hostingtest på egen konto. Testserveren kjører PHP 8.5. Se detaljer under «Hosting og publisering».
 
 Prosjektet skal ikke være avhengig av Node.js i produksjon. Lokale utviklingsverktøy og testverktøy kan likevel bruke Node.js dersom det er hensiktsmessig.
 
@@ -76,10 +76,12 @@ Spilleren skal kunne:
 - Svare ja eller nei der dette er relevant.
 - Skrive inn tekstkommandoer.
 - Klikke på svaralternativer, spesielt på mobil.
-- Se tidligere hendelser i konsollen.
+- Se én hendelse om gangen; neste valg erstatter innholdet på skjermen.
 - Se nåværende tidspunkt, stats og poengsum.
 
 Skrivemaskinanimasjoner skal kunne hoppes over slik at det ikke blir frustrerende å spille flere ganger.
+
+Avklart for konsolliterasjonen: Kommandolinjen vises på PC, mens mobil bruker klikkbare tekstvalg. Teksten vises med en rask skrivemaskineffekt som kan hoppes over. Redusert bevegelse gir umiddelbar tekstvisning.
 
 ## Spillmotor og historiestruktur
 
@@ -92,7 +94,7 @@ Dette er viktig for å unngå at antallet hendelser som må skrives vokser ekspo
 Hver hendelse skal ha en unik ID og kan inneholde:
 
 - Beskrivende tekst.
-- Tidspunkt eller tidsbruk.
+- Valgfritt klokkeslett. Hendelser uten klokkeslett beholder sist angitte tidspunkt.
 - Lokasjon.
 - Svaralternativer.
 - Effekter på spillerens stats.
@@ -149,6 +151,8 @@ Eksempel på en enkel hendelse:
 
 Dette er et illustrerende eksempel, ikke et endelig JSON-schema. Datastrukturen bør planlegges ordentlig før implementering.
 
+Første implementerte format er beskrevet i [STORY_FORMAT.md](STORY_FORMAT.md), med en fiktiv testhistorie i [public/story/demo.json](public/story/demo.json). Formatet bruker blokktypene `scene`, `check` og `end`. En motor uavhengig av grensesnittet, et formelt JSON-schema, grafvalidering og et enkelt terminalgrensesnitt er implementert. Prototypen kan kjøres med `npm run dev`; se [README.md](README.md). Motoren, valideringen og grensesnittets hendelser er testet lokalt, men visuell nettleser- og mobilkontroll av selve spillprototypen gjenstår.
+
 ## Stats og spilltilstand
 
 Mulige stats:
@@ -184,7 +188,16 @@ Motoren bør på sikt støtte:
 
 ### Betingede valg
 
-Et alternativ kan for eksempel kreve at spilleren har over 40 energi eller har gjennomført en bestemt tidligere hendelse.
+Vi skiller mellom to typer krav:
+
+- Tilgangskrav avgjør om et alternativ kan velges. Et alternativ kan for eksempel kreve at spilleren har over 40 energi eller har gjennomført en bestemt tidligere hendelse.
+- Utfallskrav avgjør hva som skjer etter at spilleren velger å forsøke. Handlingen kan fortsatt velges selv om kravet ikke er oppfylt, men fører da til et annet utfall med egen tekst, effekter og neste hendelse.
+
+For handlinger som kan mislykkes, skal spilleren som standard få et hint om risikoen uten eksakte tall. Dette kan tilpasses for det enkelte valget.
+
+### Dagens tidslinje
+
+Temafestene følger en fast hovedrekkefølge, med sideveier som kan møtes igjen. Utvalgte hendelser har et klokkeslett som angir hvor i dagen spilleren befinner seg. Hendelser uten eget klokkeslett beholder det sist angitte tidspunktet. Grafens koblinger bestemmer progresjonen mellom festene.
 
 ### Tilfeldige utfall
 
@@ -228,6 +241,8 @@ Eksempler:
 
 Spilleren skal kunne avslutte dagen på forskjellige måter. Det skal også være mulig å avslutte spillet før dagen er ferdig dersom visse hendelser inntreffer.
 
+En tilsiktet avslutning skal være en eksplisitt sluttblokk med en melding som forklarer avslutningen. Andre blokker må ha en videre kobling; manglende kobling er en valideringsfeil.
+
 ## Historie-editor
 
 En viktig del av prosjektet er å lage en egen visuell editor for historien, slik at man slipper å redigere store JSON-filer manuelt.
@@ -265,6 +280,8 @@ Valideringen bør blant annet oppdage:
 Vurder om et lettvektsbibliotek for grafvisualisering kan være hensiktsmessig her, fremfor å implementere hele grafeditoren fra bunnen av. Resten av prosjektet bør fortsatt holdes enkelt.
 
 Editoren trenger ikke være offentlig tilgjengelig.
+
+Første editor er implementert i `public/editor/` og åpnes lokalt på `/editor/` med `npm run dev`. Den bruker et vanlig mørkt arbeidsgrensesnitt, nodegraf med flytting, zoom og panorering, og redigeringsfelt for dagens blokktyper, koblinger, krav og effekter. Import/eksport, angre/gjør om og automatisk nettleserutkast er på plass. Validering og testspilling gjenbruker spillets moduler, også for teststart i valgt blokk med egne startverdier. Grafplassering lagres separat fra historiedataene. Visuell nettleserkontroll gjenstår; se [README.md](README.md#historie-editor) for bruk og avgrensninger.
 
 ## Toppliste og backend
 
@@ -355,11 +372,22 @@ Den ferdige nettsiden kan publiseres under:
 https://brukernavn.folk.ntnu.no/o-dag/
 ```
 
-Filene kan etter planen lastes opp via NTNUs nettverksområde eller SFTP.
+Opplasting via NTNUs nettverksområde er testet. SFTP er et dokumentert alternativ.
 
-Det skal undersøkes om spillet kan passordbeskyttes med .htaccess eller annen tilgangsstyring. Et privat GitHub-repository gjør ikke den publiserte nettsiden privat.
+Den manuelle hostingtesten på `https://albinw.folk.ntnu.no/o-dag-test/` er bekreftet av brukeren 3. desember 2026:
+
+- HTML, CSS, JavaScript-moduler og innlasting av JSON fungerer i en undermappe.
+- PHP 8.5 mottar JSON via POST og returnerer JSON. Både mysqli og PDO MySQL er tilgjengelige.
+- PHP kan koble til MySQL, opprette en testtabell og lagre og lese norske tegn med utf8mb4.
+- Testen fungerer på PC og på telefon via mobilnett uten NTNU-nett eller VPN.
+
+Hjemmemappen `/home/shomed/a/albinw` er ikke synlig for webserverens PHP. Den fungerende konfigurasjonsfilen ligger derfor i `/web/folk/albinw/odag-private/database.php`, med filrettigheter 600. Mappen er sperret for HTTP-tilgang med `.htaccess` og `Require all denied`; sperringen er testet med en ufarlig tekstfil som ga Forbidden. PHP leser konfigurasjonen fra denne mappen via filsystemet. Private filer i `odag-private/` er utelatt fra Git, mens `.htaccess` kan versjoneres.
+
+Eventuell passordbeskyttelse av selve spillet gjenstår. Et privat GitHub-repository gjør ikke den publiserte nettsiden privat.
 
 Spillet skal kunne fungere under en undermappe og ikke være avhengig av å ligge på roten av domenet.
+
+Spillmotoren og historien kjører i nettleseren etter at filene er lastet. Toppliste og eventuell synkronisering bruker serveren. Dette gir lokal spillavvikling, men ikke automatisk støtte for å åpne spillet uten nett. Utviklingsverktøyene bruker Node.js lokalt; produksjonsfilene trenger ingen Node.js-server.
 
 Cloudflare Workers og D1 er et alternativ dersom NTNUs hosting viser seg å ha begrensninger.
 

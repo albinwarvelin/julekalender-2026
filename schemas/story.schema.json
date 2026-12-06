@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:odag:story:v1",
+  "title": "O-dag-historie, formatversjon 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "version", "title", "start", "stats", "initialState", "nodes"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "version": { "type": "integer", "minimum": 1 },
+    "title": { "$ref": "#/$defs/text" },
+    "description": { "$ref": "#/$defs/text" },
+    "start": { "$ref": "#/$defs/id" },
+    "stats": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "min", "max"],
+        "properties": {
+          "label": { "$ref": "#/$defs/text" },
+          "min": { "type": "number" },
+          "max": { "type": "number" }
+        }
+      }
+    },
+    "initialState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stats", "score", "flags"],
+      "properties": {
+        "stats": { "$ref": "#/$defs/numberMap" },
+        "score": { "type": "number" },
+        "flags": { "$ref": "#/$defs/flagMap" }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/scene" },
+          { "$ref": "#/$defs/check" },
+          { "$ref": "#/$defs/end" }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "text": { "type": "string", "pattern": "\\S" },
+    "time": { "type": "string", "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+    "numberMap": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "type": "number" }
+    },
+    "flagMap": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "type": "boolean" }
+    },
+    "effects": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stats": { "$ref": "#/$defs/numberMap" },
+        "score": { "type": "number" },
+        "flags": { "$ref": "#/$defs/flagMap" }
+      }
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stat", "op", "value"],
+          "properties": {
+            "stat": { "$ref": "#/$defs/id" },
+            "op": { "type": "string", "enum": ["eq", "ne", "gt", "gte", "lt", "lte"] },
+            "value": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["flag", "op", "value"],
+          "properties": {
+            "flag": { "$ref": "#/$defs/id" },
+            "op": { "type": "string", "enum": ["eq", "ne"] },
+            "value": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "next"],
+      "dependentRequired": { "availableIf": ["unavailable"], "unavailable": ["availableIf"] },
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "text": { "$ref": "#/$defs/text" },
+        "next": { "$ref": "#/$defs/id" },
+        "hint": { "$ref": "#/$defs/text" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "availableIf": { "$ref": "#/$defs/condition" },
+        "unavailable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "reason"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["hide", "disable"] },
+            "reason": { "$ref": "#/$defs/text" }
+          }
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "text", "choices"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": { "type": "string", "const": "scene" },
+        "title": { "$ref": "#/$defs/text" },
+        "text": { "$ref": "#/$defs/text" },
+        "time": { "$ref": "#/$defs/time" },
+        "location": { "$ref": "#/$defs/text" },
+        "choices": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/choice" } }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["next"],
+      "properties": {
+        "next": { "$ref": "#/$defs/id" },
+        "effects": { "$ref": "#/$defs/effects" }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "cases", "fallback"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": { "type": "string", "const": "check" },
+        "title": { "$ref": "#/$defs/text" },
+        "effects": { "$ref": "#/$defs/effects" },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "when", "next"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "when": { "$ref": "#/$defs/condition" },
+              "next": { "$ref": "#/$defs/id" },
+              "effects": { "$ref": "#/$defs/effects" }
+            }
+          }
+        },
+        "fallback": { "$ref": "#/$defs/outcome" }
+      }
+    },
+    "end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": { "type": "string", "const": "end" },
+        "title": { "$ref": "#/$defs/text" },
+        "text": { "$ref": "#/$defs/text" },
+        "time": { "$ref": "#/$defs/time" },
+        "location": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

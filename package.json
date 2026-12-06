@@ -1,0 +1,20 @@
+{
+  "name": "o-dag-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "build:validator": "node scripts/build-validator.mjs",
+    "pretest": "npm run build:validator",
+    "test": "node --test",
+    "prevalidate": "npm run build:validator",
+    "validate": "node scripts/validate-story.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0"
+  }
+}

@@ -1,0 +1,161 @@
+# Historieformat, versjon 1
+
+Dette er første implementerte format, prøvd ut med [demo.json](public/story/demo.json). Historien har to fiktive temafester, ett sperret valg, ett forsøk med to utfall og to sluttblokker. Temaer, terskler, stats og poeng er eksempelinnhold som kan endres.
+
+Motoren ligger i [engine.js](public/js/engine.js), og det formelle JSON-schemaet ligger i [story.schema.json](schemas/story.schema.json). Bare `scene`, `check` og `end` er implementert. Tilfeldighet, inventory, achievements og tekstkommandoer kommer senere.
+
+## Historiedokumentet
+
+| Felt | Betydning |
+| --- | --- |
+| `schemaVersion` | Versjonen av selve dataformatet. Denne versjonen bruker 1. |
+| `id` og `version` | Identifiserer historien og innholdsversjonen. |
+| `title` og `description` | Norsk navn og beskrivelse. |
+| `start` | ID-en til første blokk. |
+| `stats` | Tillatte stats, visningsnavn og nedre og øvre grense. |
+| `initialState` | Startverdier for stats, poeng og flagg. Flaggene som finnes her, er de tillatte flaggene. |
+| `nodes` | En liste med blokker som kobles med ID-er. |
+
+Blokk-ID-er er unike i historien. Valg-ID-er er unike innenfor hver hendelse; derfor kan flere hendelser ha et valg med ID `continue`. Utfalls-ID-er er unike innenfor sin betingelsesblokk. ID-ene bruker engelsk, mens teksten til spilleren er norsk.
+
+Blokkene lagres som en liste, slik at dupliserte ID-er kan oppdages ved validering. Motoren kan senere lage et oppslagskart fra denne listen. Grafens plassering og zoom i editoren lagres separat fra spilldataene.
+
+## Blokkene
+
+### Hendelse: `scene`
+
+En hendelse har `id`, `type`, `title`, `text` og en ikke-tom liste `choices`. `time` og `location` er valgfrie.
+
+Et valg har `id`, `text` og `next`. Det kan også ha `hint`, `availableIf`, `unavailable` og `effects`. Et enkelt valg med teksten «Fortsett» gir en vanlig teksthendelse uten en forgrening.
+
+`availableIf` er et tilgangskrav. Når det ikke er oppfylt, bestemmer `unavailable.mode` om valget vises sperret (`disable`) eller skjules (`hide`). `unavailable.reason` forklarer sperringen. Et sperret eller skjult valg skal avvises også ved inntasting av nummer eller kommando.
+
+Et valg uten `availableIf` kan alltid forsøkes. Feltet `hint` gir en forfatterstyrt beskrivelse av risikoen uten å vise en tallgrense. Et slikt forsøk kan lede til en `check`-blokk.
+
+### Betingelse: `check`
+
+En betingelsesblokk har `id`, `type`, `title`, en ikke-tom liste `cases` og en obligatorisk `fallback`. Den er automatisk og vises ikke som et spørsmål til spilleren.
+
+Hvert element i `cases` har `id`, `when` og `next`, og kan ha `effects`. `fallback` har `next` og kan ha `effects`. Første oppfylte betingelse i listens rekkefølge velges. Hvis ingen passer, brukes `fallback`.
+
+Felles `effects` på selve betingelsesblokken er kostnader eller konsekvenser som gjelder alle utfall. Rekkefølgen er:
+
+1. Velg utfall ut fra spilltilstanden ved inngangen til blokken.
+2. Bruk blokkens felles effekter.
+3. Bruk effektene fra det valgte utfallet.
+4. Gå til utfallets `next`.
+
+I demoen vurderes dermed energikravet før energikostnaden trekkes. Kostnaden for snarveiforsøket ligger på betingelsesblokken, mens det opprinnelige valget bare leder dit. Eventuelle effekter på et tidligere valg er allerede gjennomført ved inngangen til blokken.
+
+Resultattekst ligger i den etterfølgende hendelsen. Det gjør både vellykkede og mislykkede forsøk til synlige deler av historien som kan kobles videre til samme temafest.
+
+### Slutt: `end`
+
+En sluttblokk har `id`, `type`, `title` og `text`, og ingen videre kobling. ID-en identifiserer avslutningen. En avsluttet runde skal avvise flere historiehandlinger. «Start på nytt» blir en egen funksjon i grensesnittet.
+
+Alle andre blokker må ha videre koblinger. En manglende kobling er en feil, ikke en implisitt avslutning.
+
+## Betingelser og effekter
+
+Formatet bruker to enkle former for betingelser:
+
+```json
+{ "stat": "energy", "op": "gte", "value": 40 }
+```
+
+```json
+{ "flag": "helped_friend", "op": "eq", "value": true }
+```
+
+Stats støtter `eq`, `ne`, `gt`, `gte`, `lt` og `lte`. Flagg er boolske og støtter `eq` og `ne`. Referanser til ukjente stats eller flagg er feil. Betingelser er data, og skal ikke kjøres som JavaScript-uttrykk. Sammensatte betingelser kan innføres når historien trenger dem; demoen trenger bare én test om gangen.
+
+Effekter har valgfrie felt:
+
+```json
+{
+  "stats": { "energy": -20, "dignity": 5 },
+  "score": 15,
+  "flags": { "helped_friend": true }
+}
+```
+
+Statseffekter og poengeffekter er endringer som legges til dagens verdi. Stats begrenses til intervallet i `stats` etter hver effektgruppe. Poeng har ingen slik grense og kan være negative. Flagg får verdien som er angitt. Manglende effekter betyr ingen endring.
+
+Effekter gjennomføres én gang ved et godkjent valg eller en automatisk overgang. Å vise en hendelse igjen eller laste en lagret runde skal ikke gjennomføre effektene på nytt. Valgkravet sjekkes før valgets effekter brukes.
+
+## Tid og lokasjon
+
+`time` er et klokkeslett på formen `HH:MM` for samme dag. I demoen har første temafest `10:00` og neste `12:00`. Hendelser og sluttblokker uten klokkeslett beholder sist angitte tid. Det beregnes ingen minutter for hvert valg.
+
+Valgfri `location` fungerer på samme måte: den oppdateres når den er angitt og beholdes ellers. Betingelsesblokker har verken klokkeslett eller lokasjon. Grafens koblinger bestemmer dagens faste hovedrekkefølge, mens sideveier kan møtes igjen. Testspilling og validering skal varsle om koblinger som sender klokken bakover.
+
+## Eksempel på spilltilstand
+
+Motoren oppretter en egen spilltilstand fra historien. Rett før første valg i demoen ser den slik ut:
+
+```json
+{
+  "storyId": "odag_demo",
+  "storyVersion": 1,
+  "nodeId": "expedition_party",
+  "status": "playing",
+  "time": "10:00",
+  "location": "Første leilighet på Moholt",
+  "stats": { "energy": 55, "dignity": 50 },
+  "score": 0,
+  "flags": { "helped_friend": false },
+  "history": []
+}
+```
+
+`history` registrerer spillerens godkjente valg med `nodeId` og `choiceId`. Automatiske utfall kan beregnes på nytt fra startverdiene og valghistorikken. Reglene er deterministiske; seed og tilfeldig tilstand blir først nødvendig når tilfeldighet legges til.
+
+Etter en overgang kjører motoren eventuelle automatiske blokker fram til en hendelse eller sluttblokk. Betingelsesblokkenes interne titler og tallgrenser utelates fra spillerens visning. Flere enn 100 automatiske overganger i én handling avbrytes for å stoppe utilsiktede løkker. En overgang som sender klokken bakover eller ender i en hendelse uten tilgjengelige valg, avvises også. Ved feil under en handling beholdes hele den forrige tilstanden, inkludert poeng og valghistorikk.
+
+## Motorens API
+
+Motoren bruker vanlige JavaScript-moduler og kan importeres i nettleseren eller i Node.js:
+
+```javascript
+import { createGame } from "./public/js/engine.js";
+
+// story er historiedokumentet som kalleren har lest fra JSON.
+const game = createGame(story);
+const view = game.getView();
+const choice = view.choices.find(item => item.enabled);
+
+game.choose({
+  nodeId: view.nodeId,
+  revision: view.revision,
+  choiceId: choice.id
+});
+```
+
+- `createGame(story)` validerer historien og oppretter en isolert spillrunde. Feil i historien gir en `GameError` med `code: "invalid-story"` og en liste `errors`.
+- `getView()` gir dagens tekst, tidspunkt, sted, poeng, stats og synlige valg. Valgene har `id`, `number`, `text`, `hint`, `enabled` og `disabledReason`. Nummereringen gjelder de synlige valgene; nedtonede valg har nummer, skjulte valg har det ikke.
+- `choose({ nodeId, revision, choiceId })` gjennomfører et tilgjengelig valg og returnerer en kopi av den nye tilstanden. `nodeId` og `revision` kommer fra visningen som viste valget. Revisjonen er antall gjennomførte spillervalg og hindrer at et gammelt klikk gjennomføres på nytt, også når historien returnerer til samme hendelse.
+- `getState()` gir en kopi av spilltilstanden og gjør ingen endringer. Kalleren kan serialisere den, men lagring er ikke implementert. Motoren tar også kopi av historien ved oppstart, slik at endringer i originaldataene eller returnerte kopier ikke endrer en pågående runde.
+
+Ved en sluttblokk har visningen `type: "end"`, `endingId` og en tom valgliste. Ny runde opprettes ved et nytt kall til `createGame(story)`. Inntasting av nummer og tekst er grensesnittets ansvar; grensesnittet skal oversette til en valg-ID, mens motoren alltid kontrollerer kravene på nytt.
+
+Terminalprototypen i [main.js](public/js/main.js) bruker dette API-et. Den støtter klikk og nummer etterfulgt av Enter. Tekstkommandoer og ja/nei-svar er ikke implementert ennå.
+
+## En eksempelrunde
+
+1. Hjelp vennen på ekspedisjonsfesten: energi 35, verdighet 55, poeng 15 og `helped_friend = true`.
+2. Velg snarveien. Valget er tilgjengelig, og risikohintet er synlig. Energien 35 oppfyller ikke kravet 40.
+3. Felles kostnad gir energi 25. Fallback gir verdighet 45 og poeng 25. Spilleren får hendelsen «Dagens første bom».
+4. Fortsett til diskofesten: klokken blir 12:00. Lagvalget er tilgjengelig fordi spilleren hjalp vennen.
+5. Bli med på laget: verdighet 40 og poeng 45. Fortsett til `end_complete`, med status `ended`.
+
+Sofapausen gir i stedet energi 65, slik at snarveien lykkes. På denne veien er lagvalget sperret. Begge veier kan fortsatt avsluttes ved å heie fra sidelinjen eller velge tidlig retrett.
+
+## Validering og videre bruk
+
+`validateStory(story)` fra [validation.js](public/js/validation.js) gir `{ valid, errors, warnings }`. Hver feil eller hvert varsel har `code`, `path` og `message`. `path` peker på et felt i JSON-dokumentet og kan brukes i editoren.
+
+JSON-schemaet sjekker felter og datatyper. Grafkontrollen avviser blant annet dupliserte ID-er, manglende referanser, ukjente stats og flagg, ugyldige startverdier og nåbare deler uten mulig vei til en sluttblokk. Den varsler om unåbare blokker, løkker, mulige klokkehopp bakover og hendelser der alle valg har tilgangskrav.
+
+Grafkontrollen er konservativ: en betingelse kan gjøre en strukturelt mulig vei umulig i praksis. Den beviser derfor ikke at alle betingede veier kan spilles, eller at enhver løkke blir uendelig. Motorens kontroller og testspilling utfyller den. Demoens ti komplette valgruter testes gjennom den faktiske motoren.
+
+Ajv brukes lokalt til å generere en selvstendig validator fra schemaet. Den genererte modulen har ingen runtimeavhengigheter og brukes av motoren, kommandolinjekontrollen og editoren. Editoren i [public/editor/](public/editor/) importerer og eksporterer dette formatet direkte. Nettleserutkastet pakker historien og grafplassering i et separat utkastformat; plasseringen blir ikke med i eksportert spillhistorie. Testspilling lager en kopi med valgt startblokk og startverdier og bruker den eksisterende motoren.

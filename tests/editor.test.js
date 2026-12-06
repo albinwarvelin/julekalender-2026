@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { copyDemo, demo, loopStory } from "./helpers.js";
+import { validateStory } from "../public/js/validation.js";
+import { createEditor, defaultCondition, DRAFT_KEY, exportStory, layoutGraph, links, newStory, parseStory, readDraft, saveDraft, startPreview } from "../public/editor/model.js";
+
+test("en ny historie er gyldig og kan spilles til avslutning uten demoens innhold", () => {
+  const data = newStory(); assert.equal(validateStory(data).valid, true);
+  const game = startPreview(data); const view = game.getView();
+  game.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: "continue" });
+  assert.equal(game.getView().type, "end");
+  assert.deepEqual(data.stats, {});
+});
+
+test("import og eksport beholder hele historieformatet uten editorens plasseringer", () => {
+  const editor = createEditor(demo, layoutGraph(demo));
+  const exported = exportStory(editor.snapshot().story);
+  assert.deepEqual(parseStory(exported), demo);
+  assert.equal(Object.hasOwn(JSON.parse(exported), "positions"), false);
+  assert.throws(() => parseStory('{"nodes":[]}'), /ikke en gyldig historie/);
+  assert.throws(() => parseStory("{ødelagt"), SyntaxError);
+});
+
+test("endring av blokk-ID oppdaterer start, valg, utfall, fallback og plassering atomisk", () => {
+  const data = loopStory();
+  data.nodes.push({ id: "check", type: "check", title: "Test", cases: [{ id: "yes", when: { stat: "focus", op: "gte", value: 5 }, next: "room" }], fallback: { next: "room" } });
+  const editor = createEditor(data, { room: { x: 10, y: 20 } });
+  editor.rename("room", "new_room");
+  const snapshot = editor.snapshot();
+  assert.equal(snapshot.story.start, "new_room");
+  assert.equal(snapshot.story.nodes[0].choices[0].next, "new_room");
+  assert.equal(snapshot.story.nodes[2].cases[0].next, "new_room");
+  assert.equal(snapshot.story.nodes[2].fallback.next, "new_room");
+  assert.deepEqual(snapshot.positions.new_room, { x: 10, y: 20 });
+  assert.equal(Object.hasOwn(snapshot.positions, "room"), false);
+  editor.undo(); assert.deepEqual(editor.snapshot().story, data);
+  editor.redo(); assert.equal(editor.snapshot().story.start, "new_room");
+});
+
+test("avvist ID-endring endrer verken historie eller angrehistorikk", () => {
+  const editor = createEditor(demo); const before = editor.snapshot();
+  assert.throws(() => editor.rename(demo.start, "disco_party"), /allerede/);
+  assert.throws(() => editor.rename(demo.start, "Norsk ID"), /engelsk ID/);
+  assert.deepEqual(editor.snapshot(), before);
+  assert.equal(editor.canUndo(), false);
+});
+
+test("kopiering får unik ID, beholder betingelser og effekter og isolerer kopien", () => {
+  const editor = createEditor(demo);
+  const id = editor.duplicate("disco_party");
+  const another = editor.duplicate("disco_party");
+  assert.notEqual(id, another);
+  editor.change(data => { data.nodes.find(node => node.id === id).choices[0].effects.score = 123; });
+  assert.equal(editor.snapshot().story.nodes.find(node => node.id === "disco_party").choices[0].effects.score, 20);
+  assert.deepEqual(editor.snapshot().story.nodes.find(node => node.id === id).choices[0].availableIf, { flag: "helped_friend", op: "eq", value: true });
+  assert.deepEqual(demo.nodes.find(node => node.id === "disco_party").choices[0].effects.score, 20);
+});
+
+test("en kopiert selvkobling peker til kopien", () => {
+  const editor = createEditor(loopStory()); const id = editor.duplicate("room");
+  const copy = editor.snapshot().story.nodes.find(node => node.id === id);
+  assert.equal(copy.choices[0].next, id);
+  assert.equal(copy.choices[1].next, "done");
+});
+
+test("sletting beskytter start og innkommende koblinger, men kan angres for en frakoblet blokk", () => {
+  const editor = createEditor(demo);
+  assert.throws(() => editor.remove(demo.start), /startblokk/);
+  assert.throws(() => editor.remove("end_complete"), /Koble om/);
+  const id = editor.duplicate("end_home");
+  editor.remove(id);
+  assert.equal(editor.snapshot().story.nodes.some(node => node.id === id), false);
+  editor.undo(); assert.equal(editor.snapshot().story.nodes.some(node => node.id === id), true);
+});
+
+test("nye blokker bruker dagens format, og manglende kobling oppdages før eksport", () => {
+  const editor = createEditor(demo);
+  for (const type of ["scene", "check", "end"]) {
+    const id = editor.add(type);
+    assert.equal(editor.snapshot().story.nodes.find(node => node.id === id).type, type);
+    assert.equal(validateStory(editor.snapshot().story).valid, true);
+  }
+  editor.change(data => { data.nodes[0].choices[0].next = ""; });
+  assert.throws(() => exportStory(editor.snapshot().story), /Rett feilene/);
+});
+
+test("redigering i samme felt grupperes, angre gjenoppretter og ny redigering fjerner gjør om", () => {
+  const editor = createEditor(demo);
+  editor.change(data => { data.nodes[0].title = "A"; }, "title");
+  editor.change(data => { data.nodes[0].title = "AB"; }, "title");
+  editor.undo(); assert.equal(editor.snapshot().story.nodes[0].title, demo.nodes[0].title);
+  editor.redo(); assert.equal(editor.snapshot().story.nodes[0].title, "AB");
+  editor.undo(); editor.change(data => { data.nodes[0].text = "Ny tekst"; }, "text");
+  assert.equal(editor.canRedo(), false);
+});
+
+test("utkast tar vare på uferdige felt, tomme valglister, koblinger og egen grafplassering", () => {
+  const data = copyDemo();
+  data.title = ""; data.id = ""; data.version = 0; data.stats.energy.label = "";
+  data.nodes[0].title = ""; data.nodes[0].text = ""; data.nodes[0].time = "";
+  data.nodes[0].choices[0].id = ""; data.nodes[0].choices[0].next = "missing";
+  data.nodes[1].choices = []; data.nodes[4].cases = [];
+  data.nodes[8].choices[0].unavailable.reason = "";
+  const storage = new Map();
+  saveDraft({ setItem: (key, value) => storage.set(key, value) }, { story: data, positions: { expedition_party: { x: 123, y: 456 } } });
+  const restored = readDraft(storage.get(DRAFT_KEY));
+  assert.deepEqual(restored.story, data);
+  assert.deepEqual(restored.positions.expedition_party, { x: 123, y: 456 });
+});
+
+test("ødelagte utkast avvises og ugyldige grafkoordinater brukes ikke", () => {
+  assert.throws(() => readDraft('{"format":2}'), /Ukjent/);
+  const data = copyDemo(); data.nodes[0].choices = "feil";
+  assert.throws(() => readDraft(JSON.stringify({ format: 1, story: data })));
+  const restored = readDraft(JSON.stringify({ format: 1, story: demo, positions: { bad: { x: "feil", y: 0 }, good: { x: -10, y: 10 } } }));
+  assert.equal(Object.hasOwn(restored.positions, "bad"), false);
+  assert.deepEqual(restored.positions.good, { x: 0, y: 10 });
+  assert.throws(() => saveDraft({ setItem() { throw new Error("Full lagring"); } }, { story: demo }), /Full lagring/);
+});
+
+test("testspill fra betingelsesblokk bruker egne stats og felles kostnad uten å endre utkastet", () => {
+  const original = copyDemo(); const initialState = structuredClone(demo.initialState);
+  initialState.stats.energy = 40;
+  const game = startPreview(demo, { nodeId: "shortcut_check", initialState });
+  assert.equal(game.getView().nodeId, "shortcut_success");
+  assert.equal(game.getState().stats.energy, 30);
+  assert.equal(game.getState().score, 15);
+  assert.deepEqual(demo, original);
+  assert.equal(initialState.stats.energy, 40);
+  assert.throws(() => startPreview(demo, { initialState: { ...initialState, stats: { energy: 999, dignity: 50 } } }), /inneholder feil/);
+});
+
+test("testspill fra valgt scene respekterer egne flagg og kan fullføres med samme motor", () => {
+  const initialState = structuredClone(demo.initialState); initialState.flags.helped_friend = true;
+  const game = startPreview(demo, { nodeId: "disco_party", initialState });
+  assert.equal(game.getView().choices[0].enabled, true);
+  const play = id => { const view = game.getView(); game.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: id }); };
+  play("join_friend_team"); play("continue");
+  assert.equal(game.getView().endingId, "end_complete");
+  assert.equal(game.getView().score, 20);
+});
+
+test("grafen viser begge koblingstyper og layout tåler løkker og beholder flyttede noder", () => {
+  assert.ok(links(demo).some(link => link.from === "shortcut_check" && link.to === "shortcut_failure" && link.label === "Ellers"));
+  const data = loopStory(); const saved = { room: { x: 777, y: 888 } };
+  const positions = layoutGraph(data, saved);
+  assert.deepEqual(positions.room, saved.room);
+  assert.ok(Number.isFinite(positions.done.x));
+  assert.notDeepEqual(positions.done, positions.room);
+  assert.deepEqual(saved, { room: { x: 777, y: 888 } });
+});
+
+test("standardkrav kan bruke stat eller flagg", () => {
+  assert.deepEqual(defaultCondition(demo), { stat: "energy", op: "gte", value: 0 });
+  assert.deepEqual(defaultCondition({ stats: {}, initialState: { flags: { visited: false } } }), { flag: "visited", op: "eq", value: true });
+});

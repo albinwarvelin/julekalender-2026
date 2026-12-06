@@ -1,0 +1,167 @@
+import { createGame } from "./engine.js";
+
+const transcript = document.getElementById("transcript");
+const choices = document.getElementById("choices");
+const stats = document.getElementById("stats");
+const interaction = document.getElementById("interaction");
+const form = document.getElementById("command-form");
+const command = document.getElementById("command");
+const errorMessage = document.getElementById("input-error");
+const restart = document.getElementById("restart");
+const loading = document.getElementById("loading");
+const skipTyping = document.getElementById("skip-typing");
+const desktopInput = matchMedia("(hover: hover) and (pointer: fine)");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let story;
+let game;
+let typing = null;
+let typingTimer;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function stopTyping() {
+  clearTimeout(typingTimer);
+  typing = null;
+  skipTyping.hidden = true;
+}
+
+function finishTyping() {
+  if (!typing) return;
+  typing.output.textContent = typing.text;
+  typing.output.className = "scene-text";
+  stopTyping();
+}
+
+function showScene(view) {
+  stopTyping();
+  const scene = document.createElement("article");
+  scene.className = "scene";
+  scene.append(element("p", [view.time, view.location].filter(Boolean).join(" · "), "scene-meta"));
+  scene.append(element("h3", view.title));
+  const copy = element("div", "", "scene-copy");
+  const source = element("p", view.text, "scene-text scene-source");
+  const output = element("p", "", "scene-text is-typing");
+  output.setAttribute("aria-hidden", "true");
+  copy.append(source, output);
+  scene.append(copy);
+  transcript.replaceChildren(scene);
+  typing = { output, text: view.text };
+  if (reducedMotion.matches) {
+    finishTyping();
+    return;
+  }
+  skipTyping.hidden = false;
+  const characters = Array.from(view.text);
+  let position = 0;
+  function tick() {
+    position += 4;
+    output.textContent = characters.slice(0, position).join("");
+    if (position >= characters.length) finishTyping();
+    else typingTimer = setTimeout(tick, 16);
+  }
+  tick();
+}
+
+function renderControls(view) {
+  document.getElementById("clock").textContent = view.time ? `Klokken ${view.time}` : "Klokken —";
+  document.getElementById("score").textContent = `Poeng: ${view.score}`;
+  stats.replaceChildren();
+  for (const stat of view.stats) {
+    const group = document.createElement("div");
+    group.append(element("dt", `${stat.label}:`), element("dd", String(stat.value)));
+    stats.append(group);
+  }
+  choices.replaceChildren();
+  interaction.hidden = view.type === "end";
+  for (const choice of view.choices) {
+    const item = document.createElement("li");
+    const button = element("button", `[${choice.number}] ${choice.text}`, "choice-button");
+    button.type = "button";
+    button.disabled = !choice.enabled;
+    button.addEventListener("click", () => makeChoice(view, choice));
+    item.append(button);
+    const note = choice.enabled ? choice.hint : choice.disabledReason;
+    if (note) item.append(element("span", note, "choice-note"));
+    choices.append(item);
+  }
+}
+
+function makeChoice(view, choice) {
+  try {
+    game.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: choice.id });
+    errorMessage.textContent = "";
+    command.value = "";
+    const next = game.getView();
+    showScene(next);
+    renderControls(next);
+    document.getElementById("terminal").scrollIntoView({ block: "start" });
+    if (next.type === "end") restart.focus({ preventScroll: true });
+    else if (desktopInput.matches) command.focus({ preventScroll: true });
+  } catch (error) {
+    errorMessage.textContent = error.message;
+  }
+}
+
+function start() {
+  game = createGame(story);
+  errorMessage.textContent = "";
+  command.value = "";
+  showScene(game.getView());
+  renderControls(game.getView());
+  restart.hidden = false;
+  if (desktopInput.matches) command.focus({ preventScroll: true });
+}
+
+skipTyping.addEventListener("click", () => {
+  finishTyping();
+  // Knappen forsvinner; flytt tastaturfokus til et synlig spillvalg.
+  if (game.getView().type === "end") restart.focus({ preventScroll: true });
+  else if (desktopInput.matches) command.focus({ preventScroll: true });
+  else choices.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+});
+reducedMotion.addEventListener("change", event => {
+  if (event.matches) finishTyping();
+});
+
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!game) return;
+  const view = game.getView();
+  if (view.type === "end") return;
+  const input = command.value.trim();
+  const choice = /^[1-9][0-9]*$/.test(input)
+    ? view.choices.find(item => item.number === Number(input))
+    : null;
+  if (!choice) {
+    errorMessage.textContent = "Skriv nummeret på et av valgene som vises.";
+  } else if (!choice.enabled) {
+    errorMessage.textContent = choice.disabledReason;
+  } else {
+    makeChoice(view, choice);
+  }
+});
+command.addEventListener("keydown", event => {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+});
+restart.addEventListener("click", () => {
+  start();
+  document.getElementById("terminal").scrollIntoView({ block: "start" });
+});
+interaction.hidden = true;
+
+try {
+  const response = await fetch(new URL("../story/demo.json", import.meta.url));
+  if (!response.ok) throw new Error("Historiefilen kunne ikke lastes.");
+  story = await response.json();
+  start();
+} catch (error) {
+  errorMessage.textContent = "Kunne ikke starte spillet. Prøv å laste siden på nytt.";
+  console.error(error);
+} finally {
+  loading.hidden = true;
+}

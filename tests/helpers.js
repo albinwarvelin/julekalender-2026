@@ -1,0 +1,45 @@
+import { readFileSync } from "node:fs";
+import { createGame } from "../public/js/engine.js";
+
+export const demo = JSON.parse(readFileSync(new URL("../public/story/demo.json", import.meta.url), "utf8"));
+export const copyDemo = () => structuredClone(demo);
+
+export function choose(game, choiceId) {
+  const { nodeId, revision } = game.getView();
+  return game.choose({ nodeId, revision, choiceId });
+}
+
+export function playHistory(story, history) {
+  const game = createGame(story);
+  for (const action of history) {
+    const { revision } = game.getView();
+    game.choose({ ...action, revision });
+  }
+  return game;
+}
+
+export function reachDisco(game, firstChoice = "help_friend", route = "try_shortcut") {
+  choose(game, firstChoice);
+  choose(game, "continue");
+  choose(game, route);
+  choose(game, "continue");
+  return game;
+}
+
+export function loopStory() {
+  return {
+    schemaVersion: 1, id: "loop_demo", version: 1, title: "Løkketest", start: "room",
+    stats: { focus: { label: "Fokus", min: 0, max: 10 } },
+    initialState: { stats: { focus: 5 }, score: 0, flags: {} },
+    nodes: [
+      {
+        id: "room", type: "scene", title: "Rom", text: "Du står i rommet.",
+        choices: [
+          { id: "again", text: "Prøv igjen", effects: { score: 1 }, next: "room" },
+          { id: "finish", text: "Avslutt", next: "done" },
+        ],
+      },
+      { id: "done", type: "end", title: "Ferdig", text: "Runden er ferdig." },
+    ],
+  };
+}

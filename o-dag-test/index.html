@@ -15,6 +15,17 @@
       }
       main { max-width: 40rem; margin: 0 auto; }
       h1 { font-size: 1.6rem; }
+      li { margin-bottom: 0.75rem; }
+      button {
+        padding: 0.75rem 1rem;
+        border: 1px solid currentColor;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: wait; }
+      [data-state="error"] { color: #ffb4b4; }
     </style>
   </head>
   <body>
@@ -23,7 +34,19 @@
       <p>Nettsiden fungerer!</p>
       <p>Norske tegn: æ ø å Æ Ø Å.</p>
       <p>Du skal se grønn tekst på mørk bakgrunn.</p>
-      <p>Dette er første test: publisering av HTML og CSS.</p>
+      <p>Testene under kjøres automatisk når siden åpnes.</p>
+      <ul aria-live="polite">
+        <li id="module-status">JavaScript-modul: venter på kjøring …</li>
+        <li id="json-status">JSON-fil: venter på kjøring …</li>
+        <li id="php-status">PHP: venter på kjøring …</li>
+        <li id="mysql-status">MySQL-utvidelse: venter på PHP …</li>
+        <li id="database-status">Databaselagring: ikke testet ennå.</li>
+      </ul>
+      <button id="test-database" type="button">Test databaselagring</button>
+      <p>Databasetesten oppretter en egen testtabell og lagrer én fast melding.
+        Gjentatte tester gjenbruker samme rad.</p>
+      <noscript>JavaScript er deaktivert. Aktiver det for å kjøre testene.</noscript>
     </main>
+    <script type="module" src="./main.js?v=3"></script>
   </body>
 </html>

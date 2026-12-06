@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "id": "odag_demo",
+  "version": 1,
+  "title": "To fester og en tvilsom snarvei",
+  "description": "En fiktiv testhistorie for historieformatet. Temaer, stats og poeng er foreløpige eksempler.",
+  "start": "expedition_party",
+  "stats": {
+    "energy": { "label": "Energi", "min": 0, "max": 100 },
+    "dignity": { "label": "Verdighet", "min": 0, "max": 100 }
+  },
+  "initialState": {
+    "stats": { "energy": 55, "dignity": 50 },
+    "score": 0,
+    "flags": { "helped_friend": false }
+  },
+  "nodes": [
+    {
+      "id": "expedition_party",
+      "type": "scene",
+      "title": "Ekspedisjonsfest",
+      "time": "10:00",
+      "location": "Første leilighet på Moholt",
+      "text": "Den første temafesten har ekspedisjonstema. Noen har satt opp et telt mellom sofaen og kjøleskapet. Vennen din står utenfor og leter etter navneskiltet sitt. Fra sofaen hører du at ekspedisjonslederen har innvilget en strategisk pause.",
+      "choices": [
+        {
+          "id": "help_friend",
+          "text": "Hjelp vennen med å lete",
+          "effects": {
+            "stats": { "energy": -20, "dignity": 5 },
+            "score": 15,
+            "flags": { "helped_friend": true }
+          },
+          "next": "friend_helped"
+        },
+        {
+          "id": "take_break",
+          "text": "Ta en strategisk pause i sofaen",
+          "effects": { "stats": { "energy": 10, "dignity": -5 } },
+          "next": "break_taken"
+        }
+      ]
+    },
+    {
+      "id": "friend_helped",
+      "type": "scene",
+      "title": "Leteaksjonen",
+      "location": "Gangen",
+      "text": "Dere leter gjennom tre jakker og en sovepose. Navneskiltet sitter på ryggen til vennen din. Du velger å kalle det godt samarbeid. Vennen lover å ha deg på laget sitt senere.",
+      "choices": [
+        { "id": "continue", "text": "Gjør deg klar til neste fest", "next": "departure" }
+      ]
+    },
+    {
+      "id": "break_taken",
+      "type": "scene",
+      "title": "Strategisk pause",
+      "location": "Sofaen",
+      "text": "Du hviler beina mens noen holder et foredrag om teltets aerodynamikk. Du rekker å hente deg inn før foredragsholderen kommer til bardunene.",
+      "choices": [
+        { "id": "continue", "text": "Gjør deg klar til neste fest", "next": "departure" }
+      ]
+    },
+    {
+      "id": "departure",
+      "type": "scene",
+      "title": "Veien videre",
+      "location": "Utenfor første leilighet",
+      "text": "Gruppa setter kursen mot neste temafest. Du ser en sti som ser mistenkelig direkte ut. Det var akkurat det noen sa om den forrige snarveien også.",
+      "choices": [
+        {
+          "id": "try_shortcut",
+          "text": "Prøv snarveien gjennom skogen",
+          "hint": "Stien er bratt. Dette kan bli tungt hvis du allerede er sliten.",
+          "next": "shortcut_check"
+        },
+        {
+          "id": "follow_group",
+          "text": "Følg resten av gruppa",
+          "effects": { "stats": { "energy": -5 }, "score": 5 },
+          "next": "group_walk"
+        }
+      ]
+    },
+    {
+      "id": "shortcut_check",
+      "type": "check",
+      "title": "Orker du snarveien?",
+      "effects": { "stats": { "energy": -10 } },
+      "cases": [
+        {
+          "id": "enough_energy",
+          "when": { "stat": "energy", "op": "gte", "value": 40 },
+          "effects": { "stats": { "dignity": 5 }, "score": 15 },
+          "next": "shortcut_success"
+        }
+      ],
+      "fallback": {
+        "effects": { "stats": { "dignity": -10 }, "score": 10 },
+        "next": "shortcut_failure"
+      }
+    },
+    {
+      "id": "shortcut_success",
+      "type": "scene",
+      "title": "Et sjeldent tilfelle av riktig retning",
+      "location": "Stien mellom leilighetene",
+      "text": "Du holder retningen gjennom skogen og kommer fram akkurat idet noen begynner å spørre hvem som tok snarveien. Du gjør ditt beste for å se ut som dette var helt rutine.",
+      "choices": [
+        { "id": "continue", "text": "Gå inn på neste fest", "next": "disco_party" }
+      ]
+    },
+    {
+      "id": "shortcut_failure",
+      "type": "scene",
+      "title": "Dagens første bom",
+      "location": "En litt annen del av Moholt",
+      "text": "Den bratte stien blir plutselig veldig lang. Du velger en lettere vei og havner ved feil leilighet. Etter en forklaring ingen ba om, finner du tilbake til gruppa. Snarveien ga deg i det minste en historie å fortelle.",
+      "choices": [
+        { "id": "continue", "text": "Finn riktig dør", "next": "disco_party" }
+      ]
+    },
+    {
+      "id": "group_walk",
+      "type": "scene",
+      "title": "Trygg navigasjon",
+      "location": "Gangveien mellom leilighetene",
+      "text": "Du følger gruppa. Ingen er helt sikre på adressen, men alle er sikre på at noen andre vet den. Denne gangen fungerer metoden.",
+      "choices": [
+        { "id": "continue", "text": "Gå inn på neste fest", "next": "disco_party" }
+      ]
+    },
+    {
+      "id": "disco_party",
+      "type": "scene",
+      "title": "Diskofest",
+      "time": "12:00",
+      "location": "Neste leilighet på Moholt",
+      "text": "Neste stue har diskotema. En diskokule henger fra en kost, og noen har startet en lagkonkurranse i kompassdans. Du må velge hvordan du vil bidra til stemningen.",
+      "choices": [
+        {
+          "id": "join_friend_team",
+          "text": "Bli med på vennens lag i kompassdans",
+          "availableIf": { "flag": "helped_friend", "op": "eq", "value": true },
+          "unavailable": {
+            "mode": "disable",
+            "reason": "Vennen reserverte lagplassen til den som hjalp med leteaksjonen."
+          },
+          "effects": { "stats": { "dignity": -5 }, "score": 20 },
+          "next": "friend_team"
+        },
+        {
+          "id": "cheer_from_side",
+          "text": "Hei på de andre fra sidelinjen",
+          "effects": { "score": 5 },
+          "next": "end_complete"
+        },
+        {
+          "id": "go_home",
+          "text": "Avslutt dagen med en tidlig retrett",
+          "effects": { "stats": { "energy": 10, "dignity": 5 }, "score": 5 },
+          "next": "end_home"
+        }
+      ]
+    },
+    {
+      "id": "friend_team",
+      "type": "scene",
+      "title": "Lagånd",
+      "text": "Vennen din vinker deg inn på laget. Dere demonstrerer både nordpil og feilnavigering med hele kroppen. Juryen er usikker på poengsystemet, men helt sikker på at innsatsen bør belønnes.",
+      "choices": [
+        { "id": "continue", "text": "Ta imot den tvilsomme applausen", "next": "end_complete" }
+      ]
+    },
+    {
+      "id": "end_complete",
+      "type": "end",
+      "title": "Fortsatt med!",
+      "text": "Du har kommet deg gjennom to temafester og er fortsatt med i gruppa. Noen roper at neste dør venter. Her slutter testhistorien; den virkelige O-dagen kan fortsette mye lenger."
+    },
+    {
+      "id": "end_home",
+      "type": "end",
+      "title": "Tidlig retrett",
+      "text": "Du vinker til de andre og setter kursen hjem. Dagen avsluttes med vann, mat og en melding om at du kom deg trygt fram. Du har valgt din egen avslutning, og testhistorien er over."
+    }
+  ]
+}

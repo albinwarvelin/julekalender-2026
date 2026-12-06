@@ -24,10 +24,11 @@
 - Bruk målrettede tester for spillmotoren og validering av historien. Unngå omfattende testoppsett uten et konkret behov.
 - Oppsummer kort hva som er endret, hva som er testet, og eventuelle kjente problemer eller uavklarte valg. Ikke påstå at noe er testet hvis det ikke er det.
 - Hold kommunikasjonen konkret. Ikke opprett rutinemessige rapporter, debugfiler eller overleveringsdokumenter.
+- Ikke opprett separate forklaringsvisualiseringer i `output/` eller andre prosjektmapper.
 - Avslutt når oppgaven er løst. Nevn eventuelle videre forbedringer separat dersom de er relevante.
 
 ## Git
 
 - Respekter eksisterende arbeidsgren og lokale endringer. Bruk gjerne egne grener for større, avgrensede oppgaver.
 - Ikke commit eller push uten at brukeren ber om det.
-- Foreslå en kort commit-melding i Conventional Commits-format ved ferdige kodeendringer. Ved flere endringer før commit skal meldingen dekke de samlede endringene siden HEAD.
+- Foreslå en kort commit-melding med norsk beskrivelse i Conventional Commits-format ved ferdige kodeendringer. Behold det engelske prefikset, for eksempel `feat:` eller `fix:`. Ved flere endringer før commit skal meldingen dekke de samlede endringene siden HEAD.
