@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "node scripts/serve.mjs",
+    "dev:shared": "node scripts/serve-shared.mjs",
     "build:validator": "node scripts/build-validator.mjs",
     "pretest": "npm run build:validator",
     "test": "node --test",

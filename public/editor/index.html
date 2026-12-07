@@ -10,6 +10,7 @@
     <header class="app-header">
       <div class="sr-only"><h1>Historie-editor</h1><p id="story-name">O-Dag Simulator</p></div>
       <div class="toolbar" aria-label="Historieverktøy">
+        <button id="collaborate">Samarbeid</button><button id="leave-shared" hidden>Til lokalt utkast</button><span id="shared-user" hidden></span>
         <button id="new-story">Ny historie</button>
         <button id="undo" title="Angre (Ctrl+Z)" disabled>Angre</button><button id="redo" title="Gjør om (Ctrl+Y eller Ctrl+Shift+Z)" disabled>Gjør om</button>
         <button id="settings" disabled>Historieinnstillinger</button>
@@ -35,6 +36,7 @@
       <div id="resize-right" class="panel-resizer" role="separator" tabindex="0" aria-label="Bredde på redigeringspanel" aria-orientation="vertical" title="Dra for å endre bredde. Piltaster justerer; dobbeltklikk tilbakestiller."></div>
       <aside class="inspector" aria-label="Rediger valgt blokk"><div id="node-form"></div></aside>
     </main>
+    <dialog id="join-dialog" aria-labelledby="join-title"><div class="dialog-header"><h2 id="join-title">Åpne fellesprosjektet</h2><button id="close-join">Lukk</button></div><p>Velg hvem du er. Endringer deles med de andre hvert fjerde sekund.</p><div id="user-options" class="toolbar"></div><div id="initialize-shared" hidden><p>Det finnes ikke noe fellesprosjekt ennå. Del det åpne utkastet for å starte.</p><button id="share-current" class="primary">Del dette prosjektet</button></div><p id="join-error" role="alert"></p></dialog>
     <section id="load-error" hidden><p id="load-error-text"></p><button id="download-draft">Last ned bevart utkast</button><button id="use-demo">Åpne demo i stedet</button></section>
     <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Historieinnstillinger</h2><button id="close-settings">Lukk</button></div><p id="settings-error" role="alert"></p><div id="settings-form"></div></dialog>
     <dialog id="play-dialog" aria-labelledby="play-title"><div class="dialog-header"><h2 id="play-title">Testspill utkastet</h2><button id="close-play">Lukk</button></div><div id="play-setup"></div><div id="play-screen" aria-live="polite"></div><p id="play-error" role="alert"></p></dialog>

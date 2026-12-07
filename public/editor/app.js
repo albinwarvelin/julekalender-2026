@@ -3,6 +3,8 @@ import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, 
 import { createGraph } from "./graph.js";
 import { initPanels } from "./panels.js";
 import { formatNumber } from "../js/numbers.js";
+import { createCollaboration } from "./collaboration.js";
+import { USERS } from "./shared-model.js";
 
 const $ = id => document.getElementById(id);
 const types = { scene: "Hendelse", check: "Betingelse", end: "Slutt" };
@@ -15,6 +17,12 @@ let storageFailed = false;
 let previewGame;
 let previewStory;
 let nodeError;
+let collaboration = null;
+let sharedUser = null;
+let localSnapshot;
+let chosenUser;
+let selectedSignature;
+let settingsSignature;
 const fields = new Map();
 let fieldSequence = 0;
 const textAreas = new Map();
@@ -127,6 +135,7 @@ function help(parent, text) { parent.append(el("p", text, "help")); }
 function story() { return editor.snapshot().story; }
 function nodeOptions() { return [["", "Velg neste blokk …"], ...story().nodes.map(node => [node.id, `${node.title || node.id} (${node.id})`])]; }
 function persist() {
+  if (sharedUser) return;
   try {
     saveDraft(localStorage, editor.snapshot());
     storageFailed = false;
@@ -137,9 +146,11 @@ function persist() {
   }
 }
 function changed(rebuild = false) {
-  persist();
+  if (sharedUser) collaboration.changed(); else persist();
   renderOverview();
   if (rebuild) { renderNode(); markFields(); }
+  selectedSignature = JSON.stringify(story().nodes.find(node => node.id === selected));
+  settingsSignature = metadataSignature();
   clearTimeout(validationTimer);
   validationTimer = setTimeout(renderValidation, 180);
 }
@@ -149,6 +160,7 @@ function editNode(edit, key, rebuild = false) {
 }
 function select(id, center = false) {
   selected = id; editor.endGroup();
+  collaboration?.selected(id);
   renderOverview(); renderNode(); markFields();
   if (center) graph.center(id);
 }
@@ -286,6 +298,7 @@ function localId(items, base) {
 function renderNode() {
   for (const path of fields.keys()) if (path.startsWith("/nodes/")) fields.delete(path);
   const data = story(); const node = data.nodes.find(node => node.id === selected);
+  selectedSignature = JSON.stringify(node);
   const form = $("node-form"); form.replaceChildren();
   form.dataset.path = `/nodes/${data.nodes.indexOf(node)}`;
   const heading = el("div", "", "inspector-heading");
@@ -393,6 +406,7 @@ function openSettings() { editor.endGroup(); $("settings-error").textContent = "
 function renderSettings() {
   for (const path of fields.keys()) if (!path.startsWith("/nodes/")) fields.delete(path);
   const data = story(); const form = $("settings-form"); form.replaceChildren();
+  settingsSignature = metadataSignature();
   form.dataset.path = "";
   field(form, "Historiens tittel", data.title, value => editStory(current => { current.title = value; }, "title"));
   field(form, "Historie-ID", data.id, value => editStory(current => { current.id = value; }, "id"));
@@ -516,10 +530,80 @@ function openStory(data, positions = {}, layoutVersion = LAYOUT_VERSION) {
   renderOverview(); renderNode(); renderValidation(); persist();
 }
 
+function metadataSignature() { const { nodes, ...meta } = story(); return JSON.stringify(meta); }
+function showSharedPeers(peers) {
+  const visible = peers.filter(peer => Object.hasOwn(USERS, peer.name)).map(peer => ({ ...peer, color: USERS[peer.name] }));
+  graph.showPeers(visible);
+  $("shared-user").title = visible.length ? `Pålogget: ${[sharedUser, ...visible.map(peer => peer.name)].join(", ")}` : "Ingen andre er pålogget akkurat nå";
+}
+function receiveShared(nextEditor) {
+  editor = nextEditor;
+  const nodes = story().nodes;
+  if (!nodes.some(node => node.id === selected)) selected = nodes.some(node => node.id === story().start) ? story().start : nodes[0].id;
+  collaboration.selected(selected);
+  renderOverview();
+  if (selectedSignature !== JSON.stringify(nodes.find(node => node.id === selected))) renderNode();
+  if ($("settings-dialog").open && settingsSignature !== metadataSignature()) renderSettings();
+  renderValidation();
+  for (const id of ["settings", "save-project", "export", "play"]) $(id).disabled = false;
+  $("workspace").hidden = false; $("load-error").hidden = true;
+}
+async function joinShared(name, initialize = false) {
+  $("join-error").textContent = "";
+  chosenUser = name;
+  for (const item of $("user-options").children) item.disabled = true;
+  $("close-join").disabled = true; $("share-current").disabled = true;
+  const previous = editor;
+  if (!sharedUser) localSnapshot = editor?.snapshot();
+  sharedUser = name;
+  collaboration?.stop();
+  collaboration = createCollaboration({
+    onState: receiveShared, onPeers: showSharedPeers,
+    onStatus: text => { $("save-status").textContent = text; },
+    onConflict: text => { $("notice").textContent = text; },
+    canReceive: () => !graph.isInteracting(),
+  });
+  collaboration.selected(selected);
+  try {
+    const result = await collaboration.join(name, initialize && localSnapshot ? JSON.parse(exportProject(localSnapshot)) : undefined);
+    if (result.needsProject) {
+      collaboration = null; sharedUser = null;
+      $("initialize-shared").hidden = false;
+      $("share-current").disabled = !localSnapshot;
+      return;
+    }
+    $("shared-user").textContent = name; $("shared-user").hidden = false;
+    $("shared-user").style.setProperty("--user-color", USERS[name]);
+    $("collaborate").hidden = true; $("leave-shared").hidden = false;
+    $("join-dialog").close();
+  } catch (error) {
+    collaboration.stop(); collaboration = null; sharedUser = null; editor = previous;
+    $("join-error").textContent = error.message;
+  } finally {
+    for (const item of $("user-options").children) item.disabled = false;
+    $("close-join").disabled = false;
+  }
+}
+for (const name of Object.keys(USERS)) {
+  const item = button($("user-options"), name, () => { $("initialize-shared").hidden = true; return joinShared(name); });
+  item.style.setProperty("--user-color", USERS[name]);
+}
+$("collaborate").addEventListener("click", () => { $("join-error").textContent = ""; $("initialize-shared").hidden = true; $("join-dialog").showModal(); });
+$("close-join").addEventListener("click", () => $("join-dialog").close());
+$("join-dialog").addEventListener("cancel", event => { if ($("close-join").disabled) event.preventDefault(); });
+$("share-current").addEventListener("click", () => joinShared(chosenUser, true));
+$("leave-shared").addEventListener("click", () => {
+  if (collaboration.pending() && !confirm("Forlat samarbeidet? Endringer som ikke er lagret på serveren, blir forkastet.")) return;
+  collaboration.stop(); collaboration = null; sharedUser = null;
+  graph.showPeers([]); $("shared-user").hidden = true; $("leave-shared").hidden = true; $("collaborate").hidden = false;
+  if (localSnapshot) openStory(localSnapshot.story, localSnapshot.positions);
+  else openStory(newStory());
+});
+
 $("add-node").addEventListener("click", () => attempt(() => { selected = editor.add($("new-type").value); changed(true); graph.center(selected); }));
 $("search").addEventListener("input", () => renderOverview());
-$("undo").addEventListener("click", () => { editor.undo(); changed(true); });
-$("redo").addEventListener("click", () => { editor.redo(); changed(true); });
+$("undo").addEventListener("click", () => attempt(() => { editor.undo(); changed(true); }));
+$("redo").addEventListener("click", () => attempt(() => { editor.redo(); changed(true); }));
 $("zoom-in").addEventListener("click", () => graph.zoom(0.1));
 $("zoom-out").addEventListener("click", () => graph.zoom(-0.1));
 $("center").addEventListener("click", () => graph.center());
@@ -537,8 +621,13 @@ $("export").addEventListener("click", () => attempt(() => {
   $("notice").textContent = "JSON-eksporten er startet. Nettleserutkastet beholdes.";
 }));
 $("import").addEventListener("click", () => $("file").click());
-$("new-story").addEventListener("click", () => {
-  if ((editor || rawDraft) && !confirm("Erstatt det åpne utkastet med en ny historie? Bruk Lagre prosjekt først dersom du vil beholde det gamle.")) return;
+$("new-story").addEventListener("click", async () => {
+  if ((editor || rawDraft) && !confirm(sharedUser ? "Erstatt fellesprosjektet for alle med en ny historie? Bruk Lagre prosjekt først dersom dere vil beholde det gamle." : "Erstatt det åpne utkastet med en ny historie? Bruk Lagre prosjekt først dersom du vil beholde det gamle.")) return;
+  if (sharedUser) {
+    try { await collaboration.replace(JSON.parse(exportProject({ story: newStory(), positions: {} }))); }
+    catch (error) { $("notice").textContent = error.message; }
+    return;
+  }
   openStory(newStory());
 });
 $("save-project").addEventListener("click", () => attempt(() => {
@@ -552,8 +641,9 @@ $("file").addEventListener("change", async () => {
     const text = (await file.text()).replace(/^\uFEFF/, "");
     const isDraft = JSON.parse(text)?.format === 1;
     const imported = isDraft ? readDraft(text) : { story: parseStory(text), positions: {} };
-    if ((editor || rawDraft) && !confirm("Erstatt det åpne utkastet med innholdet i filen? Bruk Lagre prosjekt først dersom du vil beholde det gamle.")) return;
+    if ((editor || rawDraft) && !confirm(sharedUser ? "Erstatt fellesprosjektet for alle med filen? Bruk Lagre prosjekt først dersom dere vil beholde det gamle." : "Erstatt det åpne utkastet med innholdet i filen? Bruk Lagre prosjekt først dersom du vil beholde det gamle.")) return;
     $("notice").textContent = "";
+    if (sharedUser) { await collaboration.replace(JSON.parse(exportProject({ story: imported.story, positions: layoutGraph(imported.story, imported.positions) }))); return; }
     openStory(imported.story, imported.positions, imported.layoutVersion);
     if (!$("notice").textContent) $("notice").textContent = isDraft ? "Prosjektet er åpnet. Innhold og kartplasseringer er gjenopprettet." : "Historien er importert. Originalfilen er ikke endret.";
   } catch (error) { $("notice").textContent = error.message; }
@@ -565,7 +655,7 @@ $("use-demo").addEventListener("click", async () => {
   try { openStory(await loadDemo()); } catch (error) { $("load-error-text").textContent = error.message; }
 });
 window.addEventListener("beforeunload", event => {
-  if (!storageFailed) return;
+  if (!storageFailed && !collaboration?.pending()) return;
   event.preventDefault(); event.returnValue = "";
 });
 window.addEventListener("keydown", event => {
@@ -582,7 +672,7 @@ window.addEventListener("keydown", event => {
     return;
   }
   const editing = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName?.toUpperCase()) || event.target?.isContentEditable;
-  if (editing || event.target?.getAttribute?.("role") === "separator" || $("settings-dialog").open || $("play-dialog").open) return;
+  if (editing || event.target?.getAttribute?.("role") === "separator" || $("settings-dialog").open || $("play-dialog").open || $("join-dialog").open) return;
   let action;
   if (modifier && key === "z") action = () => $(event.shiftKey ? "redo" : "undo").click();
   else if (modifier && key === "y") action = () => $("redo").click();
@@ -608,3 +698,4 @@ try {
   $("load-error-text").textContent = `${error.message}${rawDraft ? " Det lagrede utkastet er bevart. Last det ned før du eventuelt åpner demoen i stedet." : ""}`;
   $("download-draft").hidden = !rawDraft;
 }
+if (new URLSearchParams(globalThis.location?.search ?? "").has("shared")) $("collaborate").click();

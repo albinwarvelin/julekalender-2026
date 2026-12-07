@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { copyDemo, demo } from "./helpers.js";
 import { DRAFT_KEY, LAYOUT_VERSION } from "../public/editor/model.js";
+import { entities, projectFromEntities } from "../public/editor/shared-model.js";
 
 // Kjører den faktiske editoren og SVG-adapteren. Dobbelens hendelser bekrefter
 // dataflyten, men sier ikke noe om native layout, fokus eller pekerruting.
@@ -33,13 +34,14 @@ class Element {
   focus() { document.activeElement = this; }
   scrollIntoView() { this.scrolledIntoView = true; }
   select() { this.selectedText = true; }
-  closest(selector) { return selector.startsWith(".") && (this.className ?? "").split(" ").includes(selector.slice(1)) ? this : this.parent?.closest(selector); }
+  hasClass(name) { return (typeof this.className === "string" ? this.className : this.className?.baseVal ?? "").split(" ").includes(name); }
+  closest(selector) { return selector.startsWith(".") && this.hasClass(selector.slice(1)) ? this : this.parent?.closest(selector); }
   all() { return this.children.flatMap(child => [child, ...child.all()]); }
   querySelector(selector) { return this.all().find(child => child.tagName === selector); }
 }
 
 let sequence = 0;
-async function load(t, { draft, panels, failStorage = false, status = 200, confirmResult = true } = {}) {
+async function load(t, { draft, panels, api, failStorage = false, status = 200, confirmResult = true } = {}) {
   const html = readFileSync(new URL("../public/editor/index.html", import.meta.url), "utf8");
   const elements = new Map([...html.matchAll(/<(\w+)\b[^>]*\bid="([^"]+)"[^>]*>/g)].map(match => {
     const element = new Element(match[1]);
@@ -63,7 +65,13 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
   globalThis.document = {
     body: new Element("body"),
     getElementById(id) { assert.ok(elements.has(id), `Mangler ${id}`); return elements.get(id); },
-    createElement: tag => new Element(tag), createElementNS: (namespace, tag) => new Element(tag),
+    createElement: tag => new Element(tag),
+    createElementNS(namespace, tag) {
+      const element = new Element(tag);
+      // Real SVG nodes expose SVGAnimatedString, not a string, as className.
+      Object.defineProperty(element, "className", { get() { return { baseVal: element.getAttribute("class") ?? "" }; } });
+      return element;
+    },
     elementFromPoint: () => pointTarget,
   };
   const windowListeners = {};
@@ -72,10 +80,16 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
     getItem: key => storage.get(key) ?? null,
     setItem(key, value) { if (failStorage) throw new Error("Full lagring"); storage.set(key, value); },
   };
-  globalThis.fetch = async () => ({ ok: status === 200, text: async () => JSON.stringify(demo) });
+  globalThis.fetch = async (url, options) => {
+    if (url.pathname.endsWith("api.php") && api) {
+      const result = await api(JSON.parse(options.body));
+      return { ok: (result.status ?? 200) === 200, status: result.status ?? 200, json: async () => result.body };
+    }
+    return { ok: status === 200, text: async () => JSON.stringify(demo) };
+  };
   const confirmations = [];
   globalThis.confirm = message => { confirmations.push(message); return confirmResult; };
-  globalThis.setTimeout = fn => { timers.set(++timerId, fn); return timerId; };
+  globalThis.setTimeout = (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; };
   globalThis.clearTimeout = id => timers.delete(id);
   URL.createObjectURL = blob => { downloaded.push(blob); return "blob:test"; };
   URL.revokeObjectURL = () => {};
@@ -104,9 +118,10 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
     },
     data: () => JSON.parse(storage.get(DRAFT_KEY)).story,
     async input(parent, label, value, event = "input") { const input = findField(parent, label); input.value = value; await input.fire(event); },
-    async flush() { while (timers.size) { const [id, callback] = timers.entries().next().value; timers.delete(id); await callback(); } },
+    async flush() { while (timers.size) { const [id, timer] = timers.entries().next().value; timers.delete(id); await timer.fn(); } },
+    async tick(delay) { const entry = [...timers].find(([, timer]) => timer.delay === delay); assert.ok(entry, `Mangler timer på ${delay} ms`); timers.delete(entry[0]); await entry[1].fn(); },
     async chooseNode(id) {
-      const button = get("graph-world").children.find(item => item.className?.includes("graph-node") && item.children[2].textContent === id);
+      const button = get("graph-world").children.find(item => item.hasClass("graph-node") && item.children[2].textContent === id);
       assert.ok(button, `Mangler grafnode ${id}`); await button.click();
     },
   };
@@ -114,6 +129,7 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
 
 test("editoren åpner demoen med graf, skjema og automatisk nettleserutkast", async t => {
   const ui = await load(t);
+  assert.equal(ui.get("load-error").hidden, true, ui.get("load-error-text").textContent);
   assert.equal(ui.get("workspace").hidden, false);
   assert.equal(ui.get("node-list").children.length, 12);
   assert.match(ui.get("validation-summary").textContent, /gyldig/);
@@ -227,7 +243,7 @@ test("testspilling fra valgt blokk bruker egne startverdier uten å endre utkast
 test("grafdrag lagrer posisjon og tastaturvalg velger riktig blokk", async t => {
   const ui = await load(t);
   const world = ui.get("graph-world");
-  const node = world.children.find(item => item.className?.includes("graph-node"));
+  const node = world.children.find(item => item.hasClass("graph-node"));
   const origin = { x: Number.parseFloat(node.style.left), y: Number.parseFloat(node.style.top) };
   await node.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
   await ui.get("graph-viewport").fire("pointermove", { clientX: 170, clientY: 150 });
@@ -250,7 +266,7 @@ test("snapping følger kartkoordinatene etter zoom og panorering og lagres med p
   await viewport.fire("pointerdown", { target: viewport, button: 0, clientX: 50, clientY: 50, pointerId: 1, preventDefault() {} });
   await viewport.fire("pointermove", { clientX: 80, clientY: 90 });
   await viewport.fire("pointerup", { type: "pointerup" });
-  const node = world.children.find(item => item.className?.includes("graph-node"));
+  const node = world.children.find(item => item.hasClass("graph-node"));
   await node.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 2 });
   await viewport.fire("pointermove", { clientX: 150, clientY: 130 });
   assert.equal(node.style.left, "154px"); assert.equal(node.style.top, "132px");
@@ -264,13 +280,13 @@ test("klikk og avbrutt drag flytter ikke en eksisterende blokk som ligger utenfo
   const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: demo, positions: { expedition_party: { x: 45, y: 45 } } }) });
   const before = ui.storage.get(DRAFT_KEY);
   const viewport = ui.get("graph-viewport");
-  let node = ui.get("graph-world").children.find(item => item.className?.includes("graph-node"));
+  let node = ui.get("graph-world").children.find(item => item.hasClass("graph-node"));
   await node.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
   await viewport.fire("pointermove", { clientX: 101, clientY: 101 });
   assert.equal(node.style.left, "45px");
   await viewport.fire("pointerup", { type: "pointerup" });
   assert.equal(ui.storage.get(DRAFT_KEY), before);
-  node = ui.get("graph-world").children.find(item => item.className?.includes("graph-node"));
+  node = ui.get("graph-world").children.find(item => item.hasClass("graph-node"));
   await node.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 2 });
   await viewport.fire("pointermove", { clientX: 140, clientY: 140 });
   await viewport.fire("pointercancel", { type: "pointercancel" });
@@ -412,14 +428,14 @@ test("dra fra valgpunkt til blokk tegner en kobling ved zoom og panorering", asy
   for (let i = 0; i < 5; i++) await ui.get("zoom-out").click();
   const world = ui.get("graph-world"), viewport = ui.get("graph-viewport");
   await viewport.fire("wheel", { deltaX: 180, deltaY: 100, preventDefault() {} });
-  const output = world.children.find(item => item.className?.includes("connection-output") && item.dataset.nodeId === "departure" && item.dataset.index === "0");
+  const output = world.children.find(item => item.hasClass("connection-output") && item.dataset.nodeId === "departure" && item.dataset.index === "0");
   await output.fire("pointerdown", { button: 0, pointerId: 1, preventDefault() {} });
   await viewport.fire("pointermove", { clientX: 150, clientY: 130 });
   const pending = world.querySelector("svg").children.find(item => item.attributes.class === "pending-link");
   const endpoint = pending.attributes.d.match(/-?\d+(?:\.\d+)?/g).slice(-2).map(Number);
   assert.ok(Math.abs(endpoint[0] - 360) < 1e-8); assert.ok(Math.abs(endpoint[1] - 260) < 1e-8);
   assert.deepEqual(ui.data(), before);
-  ui.pointTo(world.children.find(item => item.className?.includes("graph-node") && item.dataset.nodeId === "end_home"));
+  ui.pointTo(world.children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "end_home"));
   await viewport.fire("pointerup", { type: "pointerup", clientX: 150, clientY: 130 });
   assert.deepEqual(ui.data().nodes[3].choices[0], { ...before.nodes[3].choices[0], next: "end_home" });
   assert.equal(world.querySelector("svg").children.some(item => item.attributes.class === "pending-link"), false);
@@ -429,7 +445,7 @@ test("dra fra valgpunkt til blokk tegner en kobling ved zoom og panorering", asy
 test("Escape og slipp uten mål avbryter kobling uten å endre historien", async t => {
   const ui = await load(t); const before = ui.storage.get(DRAFT_KEY);
   const world = ui.get("graph-world"), viewport = ui.get("graph-viewport");
-  const output = world.children.find(item => item.className?.includes("connection-output"));
+  const output = world.children.find(item => item.hasClass("connection-output"));
   await output.click();
   assert.equal(output.attributes["aria-pressed"], "true");
   assert.equal(await ui.shortcut("Escape"), true);
@@ -445,13 +461,13 @@ test("betingelsesblokken har egne punkter for utfall og ellers, også uten et ek
   const data = copyDemo(); data.nodes[4].cases[0].next = "";
   const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
   const world = ui.get("graph-world");
-  const outputs = () => world.children.filter(item => item.className?.includes("connection-output") && item.dataset.nodeId === "shortcut_check");
+  const outputs = () => world.children.filter(item => item.hasClass("connection-output") && item.dataset.nodeId === "shortcut_check");
   assert.deepEqual(outputs().map(item => item.textContent), ["1", "E"]);
   await outputs()[0].click();
-  await world.children.find(item => item.className?.includes("connection-input") && item.dataset.nodeId === "end_complete").click();
+  await world.children.find(item => item.hasClass("connection-input") && item.dataset.nodeId === "end_complete").click();
   assert.deepEqual(ui.data().nodes[4].cases[0], { ...data.nodes[4].cases[0], next: "end_complete" });
   await outputs()[1].click();
-  await world.children.find(item => item.className?.includes("connection-input") && item.dataset.nodeId === "end_home").click();
+  await world.children.find(item => item.hasClass("connection-input") && item.dataset.nodeId === "end_home").click();
   assert.deepEqual(ui.data().nodes[4].fallback, { ...data.nodes[4].fallback, next: "end_home" });
 });
 
@@ -517,7 +533,7 @@ test("fri panorering og zoom ved pekeren endrer aldri historie eller blokkplasse
 
 test("blokker kan flyttes til negative rutenettkoordinater og flyttingen kan angres", async t => {
   const ui = await load(t); const before = JSON.parse(ui.storage.get(DRAFT_KEY));
-  const node = ui.get("graph-world").children.find(item => item.className?.includes("graph-node"));
+  const node = ui.get("graph-world").children.find(item => item.hasClass("graph-node"));
   await node.fire("pointerdown", { button: 0, clientX: 600, clientY: 700, pointerId: 1 });
   await ui.get("graph-viewport").fire("pointermove", { clientX: -100, clientY: -200 });
   await ui.get("graph-viewport").fire("pointerup", { type: "pointerup" });
@@ -597,4 +613,69 @@ test("testspill bruker Enter for ett valg og viser stats med høyst to desimaler
   assert.equal(prevented, true); assert.match(ui.get("play-screen").textContent, /Leteaksjonen/);
   await ui.get("play-screen").fire("keydown", { key: "Enter", preventDefault() {} });
   assert.match(ui.get("play-screen").textContent, /Veien videre/);
+});
+
+test("samarbeid velger navn, lagrer felles, viser andres markering og bevarer lokalt utkast", async t => {
+  let project = { format: 1, layoutVersion: LAYOUT_VERSION, story: copyDemo(), positions: {} };
+  project.story.nodes[0].text = "Fra fellesprosjektet";
+  let revision = 1;
+  const versions = Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1]));
+  const calls = [];
+  const ui = await load(t, { api: async body => {
+    calls.push(body);
+    if (body.action === "save") {
+      const records = entities(project);
+      for (const change of body.changes) { records[change.key] = change.value; versions[change.key]++; }
+      project = projectFromEntities(records); revision++;
+    }
+    return { body: { ok: true, project, revision, versions: { ...versions }, peers: [{ name: "Peter", nodeId: "departure" }] } };
+  } });
+  await ui.input(ui.get("node-form"), "Hendelsestekst", "Mitt lokale utkast");
+  const localDraft = ui.storage.get(DRAFT_KEY);
+  await ui.get("collaborate").click();
+  await ui.findButton(ui.get("user-options"), "Albin").click();
+  assert.equal(ui.get("join-dialog").open, false);
+  assert.equal(ui.get("shared-user").textContent, "Albin");
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst").value, "Fra fellesprosjektet");
+  assert.equal(ui.storage.get(DRAFT_KEY), localDraft);
+  const peerNode = ui.get("graph-world").children.find(item => item.dataset.nodeId === "departure" && item.hasClass("graph-node"));
+  assert.match(peerNode.className, /has-peer/); assert.match(peerNode.textContent, /Peter/);
+  await ui.input(ui.get("node-form"), "Hendelsestekst", "Min felles endring");
+  await ui.tick(750);
+  assert.equal(project.story.nodes[0].text, "Min felles endring");
+  assert.equal(ui.storage.get(DRAFT_KEY), localDraft);
+  const input = ui.findField(ui.get("node-form"), "Hendelsestekst"); input.focus();
+  project.story.nodes[3].text = "En annen blokk ble oppdatert"; versions["node:departure"]++; revision++;
+  await ui.tick(4000);
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst"), input);
+  assert.equal(document.activeElement, input);
+  await ui.get("leave-shared").click();
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst").value, "Mitt lokale utkast");
+});
+
+test("tomt fellesprosjekt opprettes først når brukeren deler utkastet uttrykkelig", async t => {
+  let project = null; const calls = [];
+  const ui = await load(t, { api: async body => {
+    calls.push(body.action);
+    if (body.action === "initialize") project = body.project;
+    return { body: { ok: true, project, revision: project ? 1 : 0, versions: project ? Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1])) : {}, peers: [] } };
+  } });
+  await ui.get("collaborate").click(); await ui.findButton(ui.get("user-options"), "Sondre").click();
+  assert.equal(ui.get("initialize-shared").hidden, false);
+  assert.equal(project, null); assert.deepEqual(calls, ["poll"]);
+  await ui.get("share-current").click();
+  assert.equal(project.story.title, demo.title); assert.equal(ui.get("shared-user").textContent, "Sondre");
+  await ui.get("leave-shared").click();
+});
+
+test("en utilgjengelig samarbeidsserver viser feilen og bevarer det lokale utkastet", async t => {
+  const ui = await load(t, { api: async () => ({ status: 503, body: { ok: false, error: "Databasen mangler UPDATE-rettighet." } }) });
+  const before = ui.storage.get(DRAFT_KEY);
+  await ui.get("collaborate").click(); await ui.findButton(ui.get("user-options"), "Isak").click();
+  assert.match(ui.get("join-error").textContent, /UPDATE/);
+  assert.equal(ui.storage.get(DRAFT_KEY), before);
+  assert.equal(ui.get("collaborate").hidden, false);
+  assert.equal(ui.get("shared-user").hidden, true);
+  await ui.input(ui.get("node-form"), "Tittel", "Fortsatt lokalt");
+  assert.equal(ui.data().nodes[0].title, "Fortsatt lokalt");
 });

@@ -2,3 +2,4 @@
 !/odag-private/.htaccess
 /node_modules/
 /.npm-cache/
+/.local/

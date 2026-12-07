@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createEditor, newStory, layoutGraph, exportProject } from "../public/editor/model.js";
+import { createSharedEditor, entities, projectFromEntities } from "../public/editor/shared-model.js";
+
+function state() {
+  const story = newStory();
+  const project = JSON.parse(exportProject(createEditor(story, layoutGraph(story)).snapshot()));
+  return { project, revision: 1, versions: Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1])) };
+}
+function commit(server, changes) {
+  const records = entities(server.project);
+  const versions = { ...server.versions };
+  for (const change of changes) {
+    assert.equal(change.version, versions[change.key] ?? 0);
+    if (change.value === null) delete records[change.key]; else records[change.key] = structuredClone(change.value);
+    versions[change.key] = server.revision + 1;
+  }
+  return { project: projectFromEntities(records), revision: server.revision + 1, versions };
+}
+function delta(server, since) {
+  const records = entities(server.project);
+  return { revision: server.revision, changes: Object.entries(server.versions).filter(([, version]) => version > since).map(([key, version]) => ({ key, version, value: records[key] ?? null })) };
+}
+function save(editor, server) { const changes = editor.changes(); const next = commit(server, changes); editor.receive(delta(next, editor.revision()), changes); return next; }
+const node = (editor, id) => editor.snapshot().story.nodes.find(item => item.id === id);
+
+test("to redaktører endrer ulike blokker, og eget Angre bevarer den andres tekst", () => {
+  let server = state(); const albin = createSharedEditor(server, "Albin"), peter = createSharedEditor(server, "Peter");
+  albin.change(story => { story.nodes[0].text = "Albin skrev dette"; }, "text");
+  peter.change(story => { story.nodes[1].text = "Peter skrev slutten"; }, "text");
+  server = save(albin, server);
+  assert.deepEqual(peter.receive(server), []);
+  server = save(peter, server); albin.receive(server);
+  albin.undo();
+  assert.equal(node(albin, "ending").text, "Peter skrev slutten");
+  assert.equal(node(albin, "start").text, newStory().nodes[0].text);
+  server = save(albin, server); albin.redo(); server = save(albin, server);
+  assert.equal(server.project.story.nodes[0].text, "Albin skrev dette");
+  assert.equal(server.project.story.nodes[1].text, "Peter skrev slutten");
+});
+
+test("Angre stoppes når en annen har endret samme blokk, også etter en ny egen endring", () => {
+  let server = state(); const albin = createSharedEditor(server, "Albin");
+  albin.change(story => { story.nodes[0].title = "Albin"; }); server = save(albin, server);
+  const peter = createSharedEditor(server, "Peter");
+  peter.change(story => { story.nodes[0].text = "Peter"; }); server = save(peter, server); albin.receive(server);
+  assert.throws(() => albin.undo(), /endret etter handlingen/);
+  albin.change(story => { story.nodes[0].title = "Albin igjen"; }); server = save(albin, server);
+  albin.undo(); server = save(albin, server);
+  assert.throws(() => albin.undo(), /endret etter handlingen/);
+  assert.equal(node(albin, "start").text, "Peter");
+});
+
+test("skriving under en pågående lagring beholdes og får riktig ny versjon", () => {
+  let server = state(); const editor = createSharedEditor(server, "Albin");
+  editor.change(story => { story.nodes[0].text = "Første"; }, "text"); const sent = editor.changes();
+  editor.change(story => { story.nodes[0].text = "Første og andre"; }, "text");
+  server = commit(server, sent); editor.receive(delta(server, editor.revision()), sent);
+  assert.equal(node(editor, "start").text, "Første og andre");
+  assert.equal(editor.changes()[0].version, 2);
+  server = save(editor, server); editor.undo();
+  assert.equal(node(editor, "start").text, newStory().nodes[0].text);
+});
+
+test("konflikt laster nyeste berørte blokk og bevarer egne endringer i andre blokker", () => {
+  let server = state(); const a = createSharedEditor(server, "Albin"), b = createSharedEditor(server, "Peter");
+  a.change(story => { story.nodes[0].text = "Egen tekst"; });
+  a.change(story => { story.nodes[1].text = "Egen slutt"; });
+  b.change(story => { story.nodes[0].text = "Nyeste fra Peter"; }); server = save(b, server);
+  assert.deepEqual(a.receive(delta(server, a.revision())), ["node:start"]);
+  assert.equal(node(a, "start").text, "Nyeste fra Peter");
+  assert.equal(node(a, "ending").text, "Egen slutt");
+  assert.deepEqual(a.changes().map(change => change.key), ["node:ending"]);
+});
+
+test("tillegg får ulike ID-er, og sletting med koblinger kan angres samlet", () => {
+  let server = state(); const a = createSharedEditor(server, "Albin"), b = createSharedEditor(server, "Peter");
+  assert.notEqual(a.add("scene"), b.add("scene"));
+  server = save(a, server); b.receive(server); server = save(b, server); a.receive(server);
+  a.remove("ending"); assert.equal(node(a, "start").choices[0].next, "");
+  server = save(a, server); a.undo(); server = save(a, server);
+  assert.equal(node(a, "start").choices[0].next, "ending");
+  assert.ok(node(a, "ending"));
+});
+
+test("delta håndterer sletting, gjenoppretting og endret blokkrekkefølge", () => {
+  let server = state(); const a = createSharedEditor(server, "Albin"), b = createSharedEditor(server, "Peter");
+  a.change(story => { story.nodes[0].text = "Ulagret tekst"; });
+  b.remove("ending"); server = save(b, server);
+  // Removing the ending also changes start's link, so that dirty block conflicts.
+  assert.deepEqual(a.receive(delta(server, a.revision())), ["node:start"]);
+  assert.equal(node(a, "ending"), undefined);
+  b.undo(); server = save(b, server); a.receive(delta(server, a.revision()));
+  assert.ok(node(a, "ending"));
+  const replacement = structuredClone(server);
+  replacement.project.story.nodes.reverse(); replacement.project.story.title = "Ny rekkefølge";
+  replacement.revision++;
+  for (const key of Object.keys(replacement.versions)) replacement.versions[key] = replacement.revision;
+  const update = delta(replacement, a.revision()); update.nodeOrder = replacement.project.story.nodes.map(node => node.id);
+  a.receive(update);
+  assert.deepEqual(a.snapshot().story.nodes.map(node => node.id), ["ending", "start"]);
+  assert.equal(a.snapshot().story.title, "Ny rekkefølge");
+  assert.equal(node(a, "start").choices[0].next, "ending");
+});

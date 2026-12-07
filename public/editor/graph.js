@@ -19,6 +19,21 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
   let pan;
   let connection = null;
   const ports = new Map();
+  let peers = [];
+  function showPeers() {
+    for (const button of world.children) {
+      // The SVG link layer has an SVGAnimatedString as className.
+      if (typeof button.className !== "string" || !button.className.split(" ").includes("graph-node")) continue;
+      for (const label of [...button.children]) if (label.className === "peer-label") label.remove();
+      const users = peers.filter(peer => peer.nodeId === button.dataset.nodeId);
+      button.className = button.className.split(" ").filter(name => name !== "has-peer").concat(users.length ? ["has-peer"] : []).join(" ");
+      button.style.setProperty("--peer-color", users[0]?.color ?? "transparent");
+      if (users.length) {
+        const label = document.createElement("span"); label.className = "peer-label";
+        label.textContent = users.map(peer => peer.name).join(", "); button.append(label);
+      }
+    }
+  }
 
   function sourcePoint(id, index) {
     const point = positions[id];
@@ -170,6 +185,8 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
 
   return {
     cancelConnection,
+    isInteracting: () => Boolean(drag || pan || connection),
+    showPeers(users) { peers = users; showPeers(); },
     render(story, saved, selectedId) {
       connection = null; pan = null; drag = null;
       data = story; positions = layoutGraph(story, saved); selected = selectedId;
@@ -228,7 +245,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
         }
         ports.set(node.id, { input, outputs });
       }
-      positionPorts(); drawLinks(); size();
+      positionPorts(); drawLinks(); size(); showPeers();
     },
     center(id = selected) {
       const point = positions && Object.hasOwn(positions, id) ? positions[id] : null;

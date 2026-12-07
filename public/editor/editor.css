@@ -18,6 +18,11 @@ textarea.compact-text { min-height: 3.5rem; }
 input[type=checkbox] { width: 1.1rem; min-height: 0; height: 1.1rem; }
 .app-header { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 1rem; padding: 1rem 1.25rem; background: #1d2430; border-bottom: 1px solid var(--line); }
 #story-name { color: var(--muted); font-size: 0.875rem; }
+#shared-user { border-left: 3px solid var(--user-color); padding-left: 0.6rem; font-size: 0.875rem; }
+#user-options { margin: 1rem 0; }
+#user-options button { border-left: 4px solid var(--user-color); }
+#join-error { color: #ffc5ae; margin-top: 1rem; }
+#initialize-shared p { margin: 1rem 0; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .toolbar button { font-size: 0.875rem; }
 .message-bar { padding: 0.5rem 1.25rem; display: flex; gap: 0.5rem 2rem; flex-wrap: wrap; font-size: 0.875rem; border-bottom: 1px solid var(--line); min-height: 2.5rem; }
@@ -62,6 +67,8 @@ input[type=checkbox] { width: 1.1rem; min-height: 0; height: 1.1rem; }
 .node-error:not(:empty) { margin-top: 0.75rem; }
 .graph-node.check { border-left-color: #eec477; } .graph-node.end { border-left-color: #d5b0ff; }
 .graph-node.selected { outline: 2px solid #c4d8ff; outline-offset: 3px; }
+.graph-node.has-peer { box-shadow: 0 0 0 3px var(--peer-color); }
+.peer-label { position: absolute; top: -26px; left: -4px; padding: 1px 7px; border-radius: 4px 4px 0 0; color: #111b2b; background: var(--peer-color); font: 600 12px/20px system-ui, sans-serif; max-width: 216px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .graph-node strong { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.95rem; }
 .graph-node .node-id { color: var(--muted); max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 0.8rem/1.5 ui-monospace, monospace; }
 .badge { font-size: 0.8rem; color: #c3d4ef; }

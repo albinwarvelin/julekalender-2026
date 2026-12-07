@@ -24,6 +24,11 @@ const server = createServer(async (request, response) => {
   }
   try {
     const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+    if (extname(pathname).toLowerCase() === ".php") {
+      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ ok: false, error: "Samarbeid krever PHP. Kjør npm run dev:shared og åpne http://127.0.0.1:4174/editor/." }));
+      return;
+    }
     if (pathname.includes("\0")) { reply(400, "Ugyldig filsti."); return; }
     let filename = resolve(root, "." + pathname);
     if (!inside(filename)) { reply(403, "Ingen tilgang."); return; }

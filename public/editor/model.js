@@ -56,7 +56,7 @@ function renameLinks(story, from, to) {
   }
 }
 
-export function createEditor(input, positions = {}) {
+export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
   let current = { story: structuredClone(input), positions: cleanPositions(positions), layoutVersion: LAYOUT_VERSION };
   const undo = [];
   const redo = [];
@@ -76,6 +76,10 @@ export function createEditor(input, positions = {}) {
   }
   return {
     snapshot,
+    replace(snapshot) {
+      current = { story: structuredClone(snapshot.story), positions: cleanPositions(snapshot.positions), layoutVersion: LAYOUT_VERSION };
+      undo.length = 0; redo.length = 0; lastGroup = undefined;
+    },
     change,
     endGroup() { lastGroup = undefined; },
     canUndo: () => undo.length > 0,
@@ -105,6 +109,7 @@ export function createEditor(input, positions = {}) {
       change(story => {
         const next = story.nodes.find(node => node.type === "end")?.id ?? "";
         const node = createNode(story, type, next);
+        if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
         id = node.id; story.nodes.push(node);
       });
       return id;
@@ -117,6 +122,7 @@ export function createEditor(input, positions = {}) {
         const choice = parent.choices[index];
         const next = choice.next || (story.nodes.find(node => node.type === "end")?.id ?? "");
         const node = createNode(story, "scene", next);
+        if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
         id = node.id; story.nodes.push(node); choice.next = id;
         for (const key of Object.keys(positions)) delete positions[key];
         Object.assign(positions, layoutGraph(story));
@@ -128,7 +134,7 @@ export function createEditor(input, positions = {}) {
       change((story, layout) => {
         const original = story.nodes.find(node => node.id === id);
         if (!original) throw new Error("Blokken finnes ikke.");
-        copyId = uniqueId(story, `${id}_copy`);
+        copyId = uniqueId(story, `${id}_copy${idSuffix ? "_" + idSuffix : ""}`);
         const copy = structuredClone(original);
         copy.id = copyId; copy.title += " (kopi)";
         for (const item of copy.choices ?? copy.cases ?? []) if (item.next === id) item.next = copyId;

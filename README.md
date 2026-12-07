@@ -72,6 +72,33 @@ På Mac kan Command brukes i stedet for Ctrl. Under tekstredigering beholder fel
 
 Første versjon støtter `scene`, `check` og `end`. Tilfeldighet, inventory og achievements følger senere utvidelser av historieformatet. Editoren er en egen side i `public/editor/`; du kan utelate denne mappen når du publiserer spillet.
 
+## Samarbeid i editoren
+
+«Samarbeid» åpner ett felles prosjekt. Velg Albin, Peter, Sondre eller Isak; navnene brukes til markeringer og krever ikke passord. Hvis prosjektet ikke er opprettet, kan første person dele det åpne utkastet med «Del dette prosjektet». Et eksisterende fellesprosjekt åpnes direkte. Det lokale nettleserutkastet beholdes separat og åpnes igjen med «Til lokalt utkast».
+
+Egne endringer lagres etter 750 ms skrivepause. Andre personers endringer og valgte blokker hentes hvert **fjerde sekund**, uten overlappende forespørsler. Hver person har en fast farge og vises med navn rundt valgt blokk. Markeringen reserverer ikke blokken. Etter omtrent 25 sekunder uten kontakt forsvinner markeringen. Blokkplasseringene deles; zoom, panorering og panelbredder er lokale.
+
+Endringer i ulike blokker flettes. Nodeinnhold og plassering deler én versjon per blokk; historieinnstillingene har en egen versjon. En lagring som treffer en endret versjon, avvises i sin helhet, og den berørte blokken lastes fra serveren. Ulagrede endringer i andre blokker beholdes. Angre/gjør om gjelder bare egne handlinger og stoppes hvis en berørt blokk senere er endret av andre. «Ny historie» og «Åpne fil» erstatter hele fellesprosjektet etter bekreftelse og versjonssjekk. Prosjektbytte starter ny angrehistorikk.
+
+Ved nettbrudd lastes nyeste serverversjon når forbindelsen kommer tilbake. Endringer som ikke rakk å bli lagret, forkastes. Det er ingen sammenslåing eller gjenoppretting etter nettbrudd.
+
+### Prøve samarbeidet lokalt
+
+Kjør `npm run dev:shared` og åpne [http://127.0.0.1:4174/editor/?shared=1](http://127.0.0.1:4174/editor/?shared=1). Du trenger PHP 8 med PDO SQLite. `PHP_BINARY` kan peke til PHP-programmet; en portabel utgave i `.local/php/php.exe` brukes automatisk på Windows. Lokalserveren bruker `.local/editor.sqlite`, uten tilgang til NTNU-databasen. Hele `.local/` er utelatt fra Git.
+
+Bruk to nettleserfaner og velg ulike navn for å prøve oppdateringer og markeringer. Nettleserutkastet på port 4173 er et annet enn det på 4174: lagre en prosjektfil fra 4173 og åpne den på 4174 før du deler din egen historie. Vanlig `npm run dev` fortsetter å fungere for lokal redigering; den statiske serveren kjører ikke PHP og deler aldri PHP-kildekode.
+
+### Legge samarbeidet på folk.ntnu.no
+
+1. Last opp innholdet i `public/`, inkludert hele `editor/`, til spillets mappe. Ingen Node.js-server er nødvendig.
+2. Behold den eksisterende private `odag-private/database.php` ved siden av spillets mappe, for eksempel `/web/folk/albinw/odag-private/database.php` ved spillet `/web/folk/albinw/o-dag/`. API-et bruker samme felter som hostingtesten: `host`, `database`, `username`, `password`. Passord skal ikke inn i editoren eller Git.
+3. Databasebrukeren trenger **SELECT, INSERT, UPDATE og CREATE**. Kontroller med `mysql-dbadm show albinw_odag`. Bruk `mysql-dbadm editperm albinw_odag` for å sette UPDATE til Y dersom den mangler; behold de øvrige rettighetene. Se [NTNUs veiledning](https://i.ntnu.no/wiki/-/wiki/Norsk/Bruke%2BMySQL%2Bved%2BNTNU).
+4. Åpne `/o-dag/editor/` og åpne ønsket prosjektfil med «Åpne fil» først. Trykk «Samarbeid», velg navn og del prosjektet dersom fellesprosjektet er tomt. De andre kan gå direkte til `/o-dag/editor/?shared=1`. Alle bruker samme nettadresse og database.
+
+API-et oppretter tabellene `odag_editor_project` og `odag_editor_presence` ved første bruk. Prosjektet ligger i én InnoDB-rad som låses kort under lagring; blokkversjonene kontrolleres før transaksjonen skrives. Markeringene bruker fire faste rader. Ved uendret prosjektrevisjon leses bare revisjonsnummeret, uten å hente eller dekode historiedokumentet, og svaret inneholder revisjonen og deltakerne. Ved endringer sendes bare berørte blokker/innstillinger med nye versjoner, inkludert slettinger. Lagringssvar bruker samme format og inkluderer eventuelle mellomliggende endringer fra andre. Første innlasting og gjenoppkobling henter hele prosjektet. Databasen leser og skriver fortsatt hele historiedokumentet ved lagring. MySQL-delen må kontrolleres på NTNU ved publisering; lokal integrasjonstest bruker samme PHP-API med SQLite.
+
+`npm test` inkluderer PHP-integrasjonstesten når PHP med PDO SQLite er tilgjengelig. Ellers merkes den som hoppet over. Testene av sammenslåing, egne angrehandlinger, nettbrudd og editorens brukerflyt kjører med Node.js.
+
 ## Filer
 
 - [PLAN.md](PLAN.md): prosjektplan, avklarte krav og verifisert NTNU-hosting.
@@ -104,4 +131,4 @@ NTNU-hosting med PHP og MySQL er prøvd ut på PC og mobilnett; se [PLAN.md](PLA
 
 Produksjonsløsningen skal bruke statiske spillfiler og et PHP/MySQL-API for topplisten. Den lokale webserveren server bare innholdet i `public/` og binder seg til `127.0.0.1`. Den laster moduler og JSON via HTTP; dobbelklikking på en HTML-fil er ikke utviklingsoppsettet. Ved senere publisering legges innholdet i `public/` i spillets mappe på webområdet.
 
-Det er foreløpig ikke implementert toppliste, synkronisering, lagring av spill eller støtte for å åpne spillet uten nett. Databasepassord oppbevares bare på NTNU-serveren i den HTTP-sperrede mappen `odag-private/`; private filer der er utelatt fra Git.
+Det er foreløpig ikke implementert toppliste, synkronisering av spillrunder, lagring av spill eller støtte for å åpne spillet uten nett. Databasepassord oppbevares bare på NTNU-serveren i den HTTP-sperrede mappen `odag-private/`; private filer der er utelatt fra Git.
