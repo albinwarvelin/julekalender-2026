@@ -1,14 +1,51 @@
 import validateSchema from "./generated/story-schema.js";
 
-function schemaMessage(error) {
+export const pointerKey = value => String(value).replaceAll("~", "~0").replaceAll("/", "~1");
+const unescapeKey = value => value.replaceAll("~1", "/").replaceAll("~0", "~");
+export const fieldLabels = {
+  id: "ID", title: "Tittel", text: "Hendelsestekst", time: "Klokkeslett", location: "Sted",
+  next: "Neste blokk", hint: "Risikohint", reason: "Forklaring på sperringen", choices: "Spillerens valg",
+  cases: "Utfall", fallback: "Ellers (fallback)", start: "Startblokk", label: "Visningsnavn",
+  min: "Nedre grense", max: "Øvre grense", value: "Verdi", op: "Sammenligning",
+  version: "Innholdsversjon", description: "Beskrivelse", score: "Poeng", availableIf: "Tilgangskrav", when: "Krav",
+};
+
+export function describeIssue(story, issue) {
+  const parts = issue.path.split("/").slice(1).map(unescapeKey);
+  const node = parts[0] === "nodes" ? story.nodes?.[Number(parts[1])] : null;
+  const context = [];
+  if (node) {
+    context.push(`«${node.title || node.id}»`);
+    if (parts[2] === "choices") context.push(`valg ${Number(parts[3]) + 1}`);
+    if (parts[2] === "cases") context.push(`utfall ${Number(parts[3]) + 1}`);
+    if (parts[2] === "fallback") context.push("Ellers");
+  } else {
+    context.push("Historieinnstillinger");
+    const statIndex = parts.indexOf("stats");
+    if (statIndex >= 0 && parts[statIndex + 1]) context.push(`stat «${parts[statIndex + 1]}»`);
+  }
+  let label = fieldLabels[parts.at(-1)];
+  if (parts.at(-1) === "id") label = node ? (parts[2] === "choices" ? "Valg-ID" : parts[2] === "cases" ? "Utfalls-ID" : "Blokk-ID") : "Historie-ID";
+  if (parts.at(-1) === "text" && parts[2] === "choices") label = "Tekst på valget";
+  if (parts[0] === "initialState" && parts[1] === "stats" && parts.length === 3) label = "Startverdi";
+  if (label) context.push(label);
+  return `${context.join(" → ")}: ${issue.message}`;
+}
+
+function schemaMessage(error, story) {
   const { params } = error;
+  const value = error.instancePath.split("/").slice(1).map(unescapeKey).reduce((current, key) => current?.[key], story);
   switch (error.keyword) {
-    case "required": return `Feltet «${params.missingProperty}» mangler.`;
+    case "required": return `Feltet «${fieldLabels[params.missingProperty] ?? params.missingProperty}» mangler. Fyll det inn.`;
     case "additionalProperties": return `Ukjent felt «${params.additionalProperty}».`;
     case "dependentRequired": return `«${params.deps}» kreves sammen med «${params.property}».`;
-    case "type": return `Ugyldig datatype; forventet ${params.type}.`;
-    case "pattern": return "Ugyldig tekst, identifikator eller klokkeslett.";
-    case "minItems": return `Listen må ha minst ${params.limit} element.`;
+    case "type": return params.type === "number" || params.type === "integer" ? "Skriv et gyldig, endelig tall." : params.type === "string" ? "Skriv tekst i feltet." : `Feltet har feil datatype (forventet ${params.type}).`;
+    case "pattern":
+      if (error.instancePath.endsWith("/next") || error.instancePath === "/start") return "Velg en gyldig neste blokk i feltet, eller tegn en kobling i kartet.";
+      if (error.instancePath.endsWith("/time")) return "Skriv et klokkeslett fra 00:00 til 23:59 (TT:MM), eller tøm feltet for å arve tiden.";
+      if (params.pattern === "^[a-z][a-z0-9_]*$") return `ID-en «${typeof value === "string" ? value : error.propertyName ?? ""}» er ugyldig. Bruk små engelske bokstaver (a–z), tall og understrek (_), og start med en bokstav. Bytt for eksempel «å» med «a».`;
+      return "Skriv tekst i feltet. Det kan ikke være tomt eller bare inneholde mellomrom.";
+    case "minItems": return error.instancePath.endsWith("/choices") ? "Legg til minst ett valg med knappen «Legg til valg»." : error.instancePath.endsWith("/cases") ? "Legg til minst ett utfall med knappen «Legg til utfall»." : `Listen må ha minst ${params.limit} element.`;
     case "minimum": return `Verdien må være minst ${params.limit}.`;
     case "const": return `Verdien må være «${params.allowedValue}».`;
     case "enum": return `Tillatte verdier: ${params.allowedValues.join(", ")}.`;
@@ -37,7 +74,7 @@ export function validateStory(story) {
     return {
       valid: false,
       errors: validateSchema.errors.map(error => ({
-        code: "schema", path: error.instancePath || "/", message: schemaMessage(error),
+        code: "schema", path: error.keyword === "required" ? `${error.instancePath}/${pointerKey(error.params.missingProperty)}` : error.instancePath || "/", message: schemaMessage(error, story),
       })),
       warnings: [],
     };
@@ -59,18 +96,18 @@ export function validateStory(story) {
   if (!nodes.has(story.start)) issue(errors, "missing-start", "/start", "Startblokken finnes ikke.");
 
   for (const [name, definition] of Object.entries(story.stats)) {
-    if (definition.min > definition.max) issue(errors, "stat-range", `/stats/${name}`, "Nedre grense er større enn øvre grense.");
+    if (definition.min > definition.max) issue(errors, "stat-range", `/stats/${pointerKey(name)}/min`, "Nedre grense er større enn øvre grense. Senk nedre grense eller øk øvre grense.");
     if (!Object.hasOwn(story.initialState.stats, name)) {
-      issue(errors, "missing-initial-stat", `/initialState/stats`, `Startverdien for «${name}» mangler.`);
+      issue(errors, "missing-initial-stat", `/initialState/stats/${pointerKey(name)}`, `Startverdien for «${name}» mangler. Fyll inn Startverdi.`);
     } else {
       const value = story.initialState.stats[name];
       if (value < definition.min || value > definition.max) {
-        issue(errors, "initial-stat-range", `/initialState/stats/${name}`, "Startverdien ligger utenfor statens grenser.");
+        issue(errors, "initial-stat-range", `/initialState/stats/${pointerKey(name)}`, `Velg en startverdi mellom ${definition.min} og ${definition.max}.`);
       }
     }
   }
   for (const name of Object.keys(story.initialState.stats)) {
-    if (!Object.hasOwn(story.stats, name)) issue(errors, "unknown-stat", `/initialState/stats/${name}`, `Ukjent stat «${name}».`);
+    if (!Object.hasOwn(story.stats, name)) issue(errors, "unknown-stat", `/initialState/stats/${pointerKey(name)}`, `Ukjent stat «${name}».`);
   }
 
   function checkCondition(condition, path) {
@@ -78,16 +115,16 @@ export function validateStory(story) {
     const stat = Object.hasOwn(condition, "stat");
     const name = stat ? condition.stat : condition.flag;
     if (!Object.hasOwn(stat ? story.stats : story.initialState.flags, name)) {
-      issue(errors, stat ? "unknown-stat" : "unknown-flag", path, `Betingelsen viser til ukjent ${stat ? "stat" : "flagg"} «${name}».`);
+      issue(errors, stat ? "unknown-stat" : "unknown-flag", `${path}/${stat ? "stat" : "flag"}`, `Betingelsen viser til ukjent ${stat ? "stat" : "flagg"} «${name}». Velg en eksisterende stat eller et flagg i «Krav til».`);
     }
   }
   function checkEffects(effects, path) {
     if (!effects) return;
     for (const name of Object.keys(effects.stats ?? {})) {
-      if (!Object.hasOwn(story.stats, name)) issue(errors, "unknown-stat", `${path}/stats/${name}`, `Ukjent stat «${name}».`);
+      if (!Object.hasOwn(story.stats, name)) issue(errors, "unknown-stat", `${path}/stats/${pointerKey(name)}`, `Ukjent stat «${name}».`);
     }
     for (const name of Object.keys(effects.flags ?? {})) {
-      if (!Object.hasOwn(story.initialState.flags, name)) issue(errors, "unknown-flag", `${path}/flags/${name}`, `Ukjent flagg «${name}».`);
+      if (!Object.hasOwn(story.initialState.flags, name)) issue(errors, "unknown-flag", `${path}/flags/${pointerKey(name)}`, `Ukjent flagg «${name}».`);
     }
   }
   function checkIds(items, path) {
@@ -100,7 +137,7 @@ export function validateStory(story) {
   for (const node of story.nodes) {
     const path = paths.get(node.id);
     for (const edge of edges(node, path)) {
-      if (!nodes.has(edge.next)) issue(errors, "missing-target", edge.path, `Blokk «${edge.next}» finnes ikke.`);
+      if (!nodes.has(edge.next)) issue(errors, "missing-target", edge.path, `Blokk «${edge.next}» finnes ikke. Velg en annen «Neste blokk», eller tegn koblingen på nytt.`);
     }
     if (node.type === "scene") {
       checkIds(node.choices, `${path}/choices`);
@@ -146,7 +183,7 @@ export function validateStory(story) {
     pending.push(...reverse.get(id));
   }
   for (const id of reachable) {
-    if (!canEnd.has(id)) issue(errors, "no-ending-path", paths.get(id), `Blokk «${id}» har ingen mulig vei til en sluttblokk.`);
+    if (!canEnd.has(id)) issue(errors, "no-ending-path", paths.get(id), `Blokk «${id}» har ingen mulig vei til en sluttblokk. Koble en vei videre til en sluttblokk, eller legg til en ny sluttblokk.`);
   }
 
   const visited = new Set();
@@ -172,7 +209,7 @@ export function validateStory(story) {
   const timeline = [{ id: story.start, time: null }];
   while (timeline.length) {
     const { id, time } = timeline.pop();
-    const key = `${id}/${time}`;
+    const key = JSON.stringify([id, time]);
     if (timedStates.has(key)) continue;
     timedStates.add(key);
     const node = nodes.get(id);

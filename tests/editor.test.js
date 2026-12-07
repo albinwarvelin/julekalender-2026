@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { copyDemo, demo, loopStory } from "./helpers.js";
 import { validateStory } from "../public/js/validation.js";
-import { createEditor, defaultCondition, DRAFT_KEY, exportStory, layoutGraph, links, newStory, parseStory, readDraft, saveDraft, startPreview } from "../public/editor/model.js";
+import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, GRID_SIZE, layoutGraph, LAYOUT_VERSION, links, newStory, parseStory, readDraft, saveDraft, snapPosition, startPreview } from "../public/editor/model.js";
 
 test("en ny historie er gyldig og kan spilles til avslutning uten demoens innhold", () => {
   const data = newStory(); assert.equal(validateStory(data).valid, true);
@@ -40,7 +40,7 @@ test("endring av blokk-ID oppdaterer start, valg, utfall, fallback og plassering
 test("avvist ID-endring endrer verken historie eller angrehistorikk", () => {
   const editor = createEditor(demo); const before = editor.snapshot();
   assert.throws(() => editor.rename(demo.start, "disco_party"), /allerede/);
-  assert.throws(() => editor.rename(demo.start, "Norsk ID"), /engelsk ID/);
+  assert.throws(() => editor.rename(demo.start, "Norsk ID"), /engelske bokstaver/);
   assert.deepEqual(editor.snapshot(), before);
   assert.equal(editor.canUndo(), false);
 });
@@ -63,10 +63,16 @@ test("en kopiert selvkobling peker til kopien", () => {
   assert.equal(copy.choices[1].next, "done");
 });
 
-test("sletting beskytter start og innkommende koblinger, men kan angres for en frakoblet blokk", () => {
+test("sletting beskytter start, tømmer innkommende koblinger og kan angres samlet", () => {
   const editor = createEditor(demo);
   assert.throws(() => editor.remove(demo.start), /startblokk/);
-  assert.throws(() => editor.remove("end_complete"), /Koble om/);
+  const before = editor.snapshot();
+  editor.remove("end_complete");
+  const data = editor.snapshot().story;
+  assert.equal(data.nodes.find(node => node.id === "disco_party").choices[1].next, "");
+  assert.equal(data.nodes.find(node => node.id === "friend_team").choices[0].next, "");
+  assert.equal(data.nodes.some(node => node.id === "end_complete"), false);
+  editor.undo(); assert.deepEqual(editor.snapshot(), before);
   const id = editor.duplicate("end_home");
   editor.remove(id);
   assert.equal(editor.snapshot().story.nodes.some(node => node.id === id), false);
@@ -114,7 +120,7 @@ test("ødelagte utkast avvises og ugyldige grafkoordinater brukes ikke", () => {
   assert.throws(() => readDraft(JSON.stringify({ format: 1, story: data })));
   const restored = readDraft(JSON.stringify({ format: 1, story: demo, positions: { bad: { x: "feil", y: 0 }, good: { x: -10, y: 10 } } }));
   assert.equal(Object.hasOwn(restored.positions, "bad"), false);
-  assert.deepEqual(restored.positions.good, { x: 0, y: 10 });
+  assert.deepEqual(restored.positions.good, { x: -10, y: 10 });
   assert.throws(() => saveDraft({ setItem() { throw new Error("Full lagring"); } }, { story: demo }), /Full lagring/);
 });
 
@@ -150,7 +156,122 @@ test("grafen viser begge koblingstyper og layout tåler løkker og beholder flyt
   assert.deepEqual(saved, { room: { x: 777, y: 888 } });
 });
 
+test("oppsettet går ovenfra og ned og samler sideveier under den lengste veien", () => {
+  const positions = layoutGraph(demo);
+  for (const { from, to } of links(demo)) {
+    assert.ok(positions[to].y > positions[from].y + 108, `${from} skal ligge over ${to}`);
+  }
+  assert.equal(positions.friend_helped.y, positions.break_taken.y);
+  assert.notEqual(positions.friend_helped.x, positions.break_taken.x);
+  const loop = layoutGraph(loopStory());
+  assert.ok(loop.done.y > loop.room.y);
+});
+
+test("en ny blokk dekker ikke en lagret plassering", () => {
+  const data = loopStory();
+  const saved = layoutGraph(data);
+  data.nodes.push({ id: "another", type: "end", title: "Annen slutt", text: "Ferdig" });
+  const positions = layoutGraph(data, saved);
+  for (const [id, point] of Object.entries(saved)) {
+    assert.deepEqual(positions[id], point);
+    assert.ok(Math.abs(point.x - positions.another.x) >= 246 || Math.abs(point.y - positions.another.y) >= 138);
+  }
+});
+
 test("standardkrav kan bruke stat eller flagg", () => {
   assert.deepEqual(defaultCondition(demo), { stat: "energy", op: "gte", value: 0 });
   assert.deepEqual(defaultCondition({ stats: {}, initialState: { flags: { visited: false } } }), { flag: "visited", op: "eq", value: true });
+});
+
+test("nye og kopierte blokker følger prikkene, også utenfor det opprinnelige kartet", () => {
+  assert.deepEqual(snapPosition({ x: 33, y: -15 }), { x: 44, y: -22 });
+  for (const point of Object.values(layoutGraph(demo))) {
+    assert.equal(point.x % GRID_SIZE, 0); assert.equal(point.y % GRID_SIZE, 0);
+  }
+  const editor = createEditor(demo, layoutGraph(demo));
+  const id = editor.duplicate(demo.start);
+  const point = editor.snapshot().positions[id];
+  assert.equal(point.x % GRID_SIZE, 0); assert.equal(point.y % GRID_SIZE, 0);
+});
+
+test("prosjektfil bevarer uferdig innhold og kartplassering uten å kreve en spillbar historie", () => {
+  const data = copyDemo(); data.nodes[0].text = ""; data.nodes[0].choices[0].next = "";
+  const editor = createEditor(data, { expedition_party: { x: 725, y: 80 } });
+  assert.throws(() => exportStory(data), /Rett feilene/);
+  const project = readDraft(exportProject(editor.snapshot()));
+  assert.deepEqual(project.story, data);
+  assert.deepEqual(project.positions, editor.snapshot().positions);
+  assert.equal(project.layoutVersion, LAYOUT_VERSION);
+  assert.equal(readDraft(JSON.stringify({ format: 1, story: data })).layoutVersion, 1);
+});
+
+test("opprett neste hendelse setter inn en blokk og beholder videre kobling, krav og effekter", () => {
+  const editor = createEditor(demo, layoutGraph(demo)); const before = editor.snapshot();
+  const id = editor.addAfterChoice("disco_party", 0);
+  const { story, positions } = editor.snapshot();
+  const original = demo.nodes.find(node => node.id === "disco_party").choices[0];
+  const choice = story.nodes.find(node => node.id === "disco_party").choices[0];
+  assert.deepEqual(choice, { ...original, next: id });
+  const added = story.nodes.find(node => node.id === id);
+  assert.equal(added.choices[0].next, original.next);
+  assert.equal(added.type, "scene");
+  assert.ok(positions[id].y > positions.disco_party.y);
+  assert.ok(positions.friend_team.y > positions[id].y);
+  assert.equal(validateStory(story).valid, true);
+  editor.undo(); assert.deepEqual(editor.snapshot(), before);
+  editor.redo(); assert.equal(editor.snapshot().story.nodes.length, demo.nodes.length + 1);
+});
+
+test("opprett neste hendelse støtter ukoblede valg og avviser ukjente valg atomisk", () => {
+  const data = copyDemo(); data.nodes[0].choices[0].next = "";
+  const editor = createEditor(data);
+  const before = editor.snapshot();
+  assert.throws(() => editor.addAfterChoice("shortcut_check", 0), /Valget finnes ikke/);
+  assert.throws(() => editor.addAfterChoice(demo.start, 99), /Valget finnes ikke/);
+  assert.deepEqual(editor.snapshot(), before);
+  const id = editor.addAfterChoice(demo.start, 0);
+  assert.equal(editor.snapshot().story.nodes[0].choices[0].next, id);
+  assert.equal(validateStory(editor.snapshot().story).valid, true);
+});
+
+test("sletting tømmer også betingelsesutfall og fallback uten å endre tekst og effekter", () => {
+  const data = copyDemo();
+  data.nodes[4].cases[0].next = "end_complete";
+  data.nodes[4].fallback.next = "end_complete";
+  const editor = createEditor(data, layoutGraph(data)); const before = editor.snapshot();
+  editor.remove("end_complete");
+  const after = editor.snapshot();
+  const expected = structuredClone(data);
+  expected.nodes = expected.nodes.filter(node => node.id !== "end_complete");
+  expected.nodes[4].cases[0].next = ""; expected.nodes[4].fallback.next = "";
+  expected.nodes.find(node => node.id === "disco_party").choices[1].next = "";
+  expected.nodes.find(node => node.id === "friend_team").choices[0].next = "";
+  assert.deepEqual(after.story, expected);
+  assert.equal(Object.hasOwn(after.positions, "end_complete"), false);
+  assert.equal(validateStory(after.story).valid, false);
+  assert.deepEqual(readDraft(exportProject(after)).story, expected);
+  editor.undo(); assert.deepEqual(editor.snapshot(), before);
+  editor.redo(); assert.deepEqual(editor.snapshot(), after);
+});
+
+test("tegnet kobling endrer bare valgt mål og støtter hendelse, betingelse og ellers", () => {
+  const editor = createEditor(demo); const before = editor.snapshot();
+  editor.connect("disco_party", 0, "end_home");
+  const choice = editor.snapshot().story.nodes[8].choices[0];
+  assert.deepEqual(choice, { ...demo.nodes[8].choices[0], next: "end_home" });
+  editor.connect("shortcut_check", 0, "end_complete");
+  editor.connect("shortcut_check", 1, "end_home");
+  const node = editor.snapshot().story.nodes[4];
+  assert.deepEqual(node.cases[0], { ...demo.nodes[4].cases[0], next: "end_complete" });
+  assert.deepEqual(node.fallback, { ...demo.nodes[4].fallback, next: "end_home" });
+  editor.undo(); editor.undo(); editor.undo(); assert.deepEqual(editor.snapshot(), before);
+});
+
+test("ukjente koblingspunkter og mål avvises uten delvise endringer", () => {
+  const editor = createEditor(demo); const before = editor.snapshot();
+  for (const [id, index, target] of [["disco_party", 0, "missing"], ["end_home", 0, demo.start], ["shortcut_check", 2, demo.start], ["disco_party", -1, demo.start]]) {
+    assert.throws(() => editor.connect(id, index, target));
+    assert.deepEqual(editor.snapshot(), before);
+  }
+  assert.equal(editor.canUndo(), false);
 });

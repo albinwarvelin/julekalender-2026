@@ -11,13 +11,14 @@
       <div><h1>Historie-editor</h1><p id="story-name">O-Dag Simulator</p></div>
       <div class="toolbar" aria-label="Historieverktøy">
         <button id="new-story">Ny historie</button>
-        <button id="undo" disabled>Angre</button><button id="redo" disabled>Gjør om</button>
+        <button id="undo" title="Angre (Ctrl+Z)" disabled>Angre</button><button id="redo" title="Gjør om (Ctrl+Y eller Ctrl+Shift+Z)" disabled>Gjør om</button>
         <button id="settings" disabled>Historieinnstillinger</button>
-        <button id="import">Importer JSON</button><input id="file" type="file" accept=".json,application/json" hidden>
-        <button id="export" disabled>Eksporter JSON</button><button id="play" class="primary" disabled>Testspill</button>
+        <button id="import" title="Åpne en prosjektfil eller en spillhistorie i JSON-format">Åpne fil</button><input id="file" type="file" accept=".json,application/json" hidden>
+        <button id="save-project" title="Lagre prosjekt (Ctrl+S)" disabled>Lagre prosjekt</button>
+        <button id="export" title="Eksporter en gyldig historie til spillet" disabled>Eksporter historie</button><button id="play" class="primary" disabled>Testspill</button>
       </div>
     </header>
-    <div class="message-bar"><span id="save-status" role="status">Laster …</span><button id="backup-draft" hidden>Last ned utkast</button><span id="notice" role="alert"></span></div>
+    <div class="message-bar"><span id="save-status" role="status">Laster …</span><span id="notice" role="alert"></span></div>
     <main class="workspace" id="workspace" hidden>
       <aside class="node-nav" aria-label="Hendelsesliste">
         <h2>Blokker <span id="node-count"></span></h2>
@@ -25,12 +26,14 @@
         <div class="add-tools"><label for="new-type" class="sr-only">Ny blokktype</label><select id="new-type"><option value="scene">Hendelse</option><option value="check">Betingelse</option><option value="end">Slutt</option></select><button id="add-node" class="primary">Legg til</button></div>
         <nav id="node-list" aria-label="Velg blokk"></nav>
       </aside>
+      <div id="resize-left" class="panel-resizer" role="separator" tabindex="0" aria-label="Bredde på blokkliste" aria-orientation="vertical" title="Dra for å endre bredde. Piltaster justerer; dobbeltklikk tilbakestiller."></div>
       <section class="graph-pane" aria-label="Historiegraf">
         <div class="graph-toolbar"><h2>Historiekart</h2><div class="toolbar"><button id="zoom-out" aria-label="Zoom ut">−</button><span id="zoom-label">100 %</span><button id="zoom-in" aria-label="Zoom inn">+</button><button id="center">Vis valgt</button><button id="arrange">Ordne graf</button></div></div>
-        <p class="graph-help">Velg en blokk for å redigere. Dra blokker for å flytte dem, og dra bakgrunnen for å panorere.</p>
+        <p class="graph-help">Dra fra et nummer til neste blokk for å koble dem. E betyr «Ellers». Escape avbryter. Dra bakgrunnen fritt i alle retninger. Rull for å panorere; Ctrl + rull zoomer ved pekeren. Dra skillelinjene for å gi sidepanelene mer plass.</p>
         <div id="graph-viewport" tabindex="0" aria-label="Flyttbart historiekart"><div id="graph-canvas"><div id="graph-world"></div></div></div>
-        <details class="validation" open><summary id="validation-summary">Validering</summary><div id="issues"></div></details>
+        <details id="validation" class="validation" open><summary id="validation-summary">Validering</summary><p class="help">Feil må rettes før testspill. Trykk på en feil for å gå direkte til feltet. Varsler stopper ikke testspill.</p><div id="issues"></div></details>
       </section>
+      <div id="resize-right" class="panel-resizer" role="separator" tabindex="0" aria-label="Bredde på redigeringspanel" aria-orientation="vertical" title="Dra for å endre bredde. Piltaster justerer; dobbeltklikk tilbakestiller."></div>
       <aside class="inspector" aria-label="Rediger valgt blokk"><div id="node-form"></div></aside>
     </main>
     <section id="load-error" hidden><p id="load-error-text"></p><button id="download-draft">Last ned bevart utkast</button><button id="use-demo">Åpne demo i stedet</button></section>

@@ -37,15 +37,34 @@ Kommandoene kjører lokalt og trenger ingen NTNU-tilkobling. Første installasjo
 Kjør `npm run dev` og åpne [http://127.0.0.1:4173/editor/](http://127.0.0.1:4173/editor/). Editorens første oppstart åpner demoen; senere åpnes det siste nettleserutkastet. «Ny historie» gir en tom historie med en starthendelse og en avslutning.
 
 1. Velg en blokk i listen eller kartet. Rediger teksten, klokkeslettet og valgene i sidepanelet.
-2. Koble hvert valg til en blokk med «Neste blokk». Tilgangskrav sperrer eller skjuler valget. Et forsøk som kan mislykkes, kobles i stedet til en betingelsesblokk med utfall og «Ellers».
+2. Dra fra et nummerert punkt under en blokk til neste blokk eller inngangen øverst på den. Punktene følger rekkefølgen på valgene og betingelsesutfallene; «E» er «Ellers». Escape eller slipp på bakgrunnen avbryter koblingen. Med tastatur kan du aktivere utgangspunktet med Enter og deretter aktivere inngangen på målblokken. Du kan også bruke «Neste blokk» i sidepanelet. «Opprett neste hendelse» oppretter og kobler inn en ny hendelse direkte. Den gamle fortsettelsen beholdes etter den nye blokken, kartet ordnes ovenfra og ned, og tittelen markeres slik at du kan skrive med en gang. Hele handlingen kan angres. Tilgangskrav sperrer eller skjuler valget. Et forsøk som kan mislykkes, kobles til en betingelsesblokk med utfall og «Ellers».
 3. Utvid «Effekter» for å endre stats, poeng og flagg. «Historieinnstillinger» styrer stats, grenser, startverdier og flagg.
-4. Dra blokker, panorer på bakgrunnen og bruk zoomknappene for å lese kartet. «Ordne graf» lager en ny plassering. Angre/gjør om gjelder både innhold og plassering.
-5. Rett feilene under grafen. «Testspill» bruker samme motor som spillet og en kopi av utkastet. Du kan starte ved begynnelsen eller ved valgt blokk med egne stats og flagg.
-6. Bruk «Eksporter JSON» for å laste ned en gyldig historiefil. For å bruke den i selve spillet erstatter du manuelt `public/story/demo.json` med eksporten. Editoren skriver ikke til prosjektfilene.
+4. Grafen flyter ovenfra og ned, med sideveier ved siden av hverandre. Dra blokker for å feste øvre venstre hjørne til nærmeste prikk i rutenettet. Prikkene følger kartet ved zoom og panorering. Nye og automatisk ordnede blokker følger også rutenettet; eksisterende plasseringer beholdes til du flytter blokken eller bruker «Ordne graf». Eldre utkast og prosjektfiler legges automatisk om til loddrett retning første gang de åpnes; omleggingen kan angres. Nyere prosjektfiler beholder plasseringene dine. Angre/gjør om gjelder både innhold og plassering.
+5. Feilene under grafen viser blokk, valg eller utfall og feltet som må rettes. Trykk på en feil for å åpne og markere feltet; forklaringen vises også ved feltet. «Testspill» går til første feil hvis historien ikke er klar. Varsler stopper ikke testspill. Når feilene er rettet, bruker testen samme motor som spillet og en kopi av utkastet. Du kan starte ved begynnelsen eller ved valgt blokk med egne stats og flagg.
+6. Bruk «Lagre prosjekt» for å laste ned en `.odag.json`-fil med hele utkastet og grafplasseringene, også når historien har feil eller uferdige felt. «Åpne fil» åpner prosjektfiler og vanlige historiefiler. «Eksporter historie» gir en gyldig historiefil til spillet. For å bruke den i selve spillet erstatter du manuelt `public/story/demo.json` med eksporten. Editoren skriver ikke til prosjektfilene.
 
-Utkastet lagres automatisk lokalt, også mens felt eller koblinger er uferdige. Det finnes ett utkast per nettleserprofil og nettadresse, inkludert port. JSON-eksport er en separat filkopi; grafplassering følger bare nettleserutkastet. Ved lagringsfeil vises «Last ned utkast», som gir en sikkerhetskopi du kan åpne igjen med «Importer JSON». Et uleselig lagret utkast bevares og kan lastes ned før du erstatter det.
+Utkastet lagres automatisk lokalt, også mens felt eller koblinger er uferdige. Det finnes ett utkast per nettleserprofil og nettadresse, inkludert port. Bruk «Lagre prosjekt» for en separat filkopi med grafplasseringene; eksportert spillhistorie inneholder bare spilldataene. Ved lagringsfeil blir du bedt om å lagre en prosjektfil før du lukker siden. Et uleselig lagret utkast bevares og kan lastes ned før du erstatter det.
 
-Startblokker og blokker andre viser til kan ikke slettes før de er koblet om. Kopiering beholder tekst, krav og effekter, men gir blokken en ny ID. Endring av blokk-ID oppdaterer startblokk og innkommende koblinger automatisk.
+På PC kan du dra skillelinjene ved blokkliste og redigeringspanel for å endre bredden. Piltastene justerer en fokusert skillelinje; dobbeltklikk eller Home gjenoppretter standardbredden. Breddene huskes i nettleseren og påvirker ikke historien eller angrehistorikken. På smale skjermer legges panelene under hverandre.
+
+Kartet kan panoreres fritt i begge akser ved å dra bakgrunnen, rulle med musen eller bruke styreflaten. Shift + rull flytter vannrett. Ctrl + rull (Command på Mac) zoomer rundt pekeren; pluss- og minusknappene zoomer rundt midten. Zoomområdet er 15–300 %. «Vis valgt» finner tilbake til valgt blokk. Blokker kan også plasseres ovenfor og til venstre for kartets opprinnelige nullpunkt; snapping følger fortsatt prikkene.
+
+ID-er bruker fortsatt små engelske bokstaver (`a–z`), tall og understrek (`_`), og må starte med en bokstav. Norske tegn brukes fritt i titler og historietekst. For eksempel må en valg-ID som `ovetileksamenpåloftet` endres til `ovetileksamenpaloftet` før testspill. Feilen peker direkte til «Valg-ID» for det aktuelle valget.
+
+Sletting skjer uten bekreftelsesvindu. Blokken fjernes, og innkommende koblinger tømmes; teksten, kravene og effektene på de berørte valgene og utfallene beholdes. Valideringen ber deg velge nye mål. Én angrehandling gjenoppretter både blokk, plassering og koblinger. Startblokken må byttes med «Bruk som start» før den kan slettes; dette forklares ved sletteknappen. Kopiering beholder tekst, krav og effekter, men gir blokken en ny ID. Endring av blokk-ID oppdaterer startblokk og innkommende koblinger automatisk.
+
+Tastatursnarveier i editoren:
+
+| Snarvei | Handling |
+| --- | --- |
+| Ctrl+Z | Angre |
+| Ctrl+Y / Ctrl+Shift+Z | Gjør om |
+| Delete / Backspace | Slett valgt blokk |
+| Ctrl+D | Kopier valgt blokk |
+| Ctrl+S | Last ned prosjektfil |
+| Escape | Avbryt en påbegynt kobling |
+
+På Mac kan Command brukes i stedet for Ctrl. Under tekstredigering beholder feltene vanlig oppførsel for sletting og angre; Ctrl+S lagrer fortsatt prosjektet. Snarveier for blokker brukes ikke inne i dialogene for innstillinger og testspilling.
 
 Første versjon støtter `scene`, `check` og `end`. Tilfeldighet, inventory og achievements følger senere utvidelser av historieformatet. Editoren er en egen side i `public/editor/`; du kan utelate denne mappen når du publiserer spillet.
 

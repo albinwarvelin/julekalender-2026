@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
-import { validateStory } from "../public/js/validation.js";
+import { describeIssue, validateStory } from "../public/js/validation.js";
 import validateGenerated from "../public/js/generated/story-schema.js";
 import { demo, copyDemo, loopStory } from "./helpers.js";
 
@@ -18,12 +18,33 @@ test("et tomt tekstfelt gir bare feil for den faktiske blokktypen", () => {
   assert.equal(result.errors[0].path, "/nodes/0/text");
 });
 
+test("ID-reglene beholdes og feilen forklarer nøyaktig hvilket valg som må rettes", () => {
+  for (const id of ["ovetileksamenpåloftet", "NorskID", "valg med rom", "1_valg", ""]) {
+    const story = copyDemo(); story.nodes[0].choices[1].id = id;
+    const result = validateStory(story);
+    assert.equal(result.valid, false);
+    assert.equal(result.errors[0].path, "/nodes/0/choices/1/id");
+    assert.match(describeIssue(story, result.errors[0]), /valg 2 → Valg-ID/);
+    assert.match(result.errors[0].message, /små engelske bokstaver/);
+    assert.match(result.errors[0].message, /start med en bokstav/);
+  }
+});
+
+test("tomt felt, manglende kobling og ugyldig tid får ulike rettingsforslag", () => {
+  const story = copyDemo();
+  story.nodes[0].text = ""; story.nodes[0].time = "27:00"; story.nodes[0].choices[0].next = "";
+  const errors = validateStory(story).errors;
+  assert.match(errors.find(e => e.path.endsWith("/text")).message, /Skriv tekst/);
+  assert.match(errors.find(e => e.path.endsWith("/time")).message, /00:00 til 23:59/);
+  assert.match(errors.find(e => e.path.endsWith("/next")).message, /tegn en kobling/);
+});
+
 test("manglende fallback gir én relevant feil på betingelsesblokken", () => {
   const story = copyDemo(); delete story.nodes[4].fallback;
   const result = validateStory(story);
   assert.equal(result.errors.length, 1);
   assert.match(result.errors[0].message, /fallback/);
-  assert.equal(result.errors[0].path, "/nodes/4");
+  assert.equal(result.errors[0].path, "/nodes/4/fallback");
 });
 
 const invalidShapes = [
