@@ -232,3 +232,37 @@ test("holdt Enter-tast hindrer repeterte innsendinger", async t => {
   ui.get("command").fire("keydown", { key: "Enter", repeat: true, preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
 });
+
+test("ett synlig valg bruker Enter uten nummer og går videre med tom kommandolinje", async t => {
+  const ui = await load(t);
+  ui.submit("1");
+  assert.match(ui.get("choices").textContent, /\[Enter\] Gjør deg klar til neste fest/);
+  assert.doesNotMatch(ui.get("choices").textContent, /\[1\]/);
+  assert.match(ui.get("command").placeholder, /Trykk Enter/);
+  ui.submit("");
+  assert.match(ui.get("transcript").textContent, /Veien videre/);
+  assert.match(ui.get("choices").textContent, /\[1\]/);
+  assert.equal(ui.get("input-error").textContent, "");
+});
+
+test("Enter-visningen fungerer som klikkbart valg på mobil", async t => {
+  const ui = await load(t, { desktop: false });
+  ui.click(1);
+  assert.match(ui.get("choices").textContent, /\[Enter\]/);
+  ui.click(1);
+  assert.match(ui.get("transcript").textContent, /Veien videre/);
+});
+
+test("skjult tid og avrundede tall vises riktig i spillet", async t => {
+  const story = copyDemo(); story.nodes[0].showTime = false;
+  story.initialState.stats.energy = 1.2000000000000002; story.initialState.score = 3.1456;
+  const ui = await load(t, { story });
+  assert.equal(ui.get("clock").hidden, true);
+  assert.doesNotMatch(ui.get("transcript").textContent, /10:00/);
+  assert.match(ui.get("stats").textContent, /1,2/);
+  assert.doesNotMatch(ui.get("stats").textContent, /000000/);
+  assert.equal(ui.get("score").textContent, "Poeng: 3,15");
+  ui.submit("1");
+  assert.equal(ui.get("clock").hidden, false);
+  assert.equal(ui.get("clock").textContent, "Klokken 10:00");
+});

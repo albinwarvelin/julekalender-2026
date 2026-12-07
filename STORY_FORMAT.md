@@ -24,9 +24,11 @@ Blokkene lagres som en liste, slik at dupliserte ID-er kan oppdages ved valideri
 
 ### Hendelse: `scene`
 
-En hendelse har `id`, `type`, `title`, `text` og en ikke-tom liste `choices`. `time` og `location` er valgfrie.
+En hendelse har `id`, `type`, `title`, `text` og en ikke-tom liste `choices`. `time`, `showTime` og `location` er valgfrie.
 
 Et valg har `id`, `text` og `next`. Det kan også ha `hint`, `availableIf`, `unavailable` og `effects`. Et enkelt valg med teksten «Fortsett» gir en vanlig teksthendelse uten en forgrening.
+
+Når bare ett valg er synlig for spilleren, viser grensesnittet «Enter» i stedet for nummeret. Tom kommandolinje og Enter velger dette valget; klikk fungerer også. Motorens valg-ID og revisjonskontroll brukes som før. Skjulte valg teller ikke med, mens synlige sperrede valg fortsatt vises.
 
 `availableIf` er et tilgangskrav. Når det ikke er oppfylt, bestemmer `unavailable.mode` om valget vises sperret (`disable`) eller skjules (`hide`). `unavailable.reason` forklarer sperringen. Et sperret eller skjult valg skal avvises også ved inntasting av nummer eller kommando.
 
@@ -81,11 +83,15 @@ Effekter har valgfrie felt:
 
 Statseffekter og poengeffekter er endringer som legges til dagens verdi. Stats begrenses til intervallet i `stats` etter hver effektgruppe. Poeng har ingen slik grense og kan være negative. Flagg får verdien som er angitt. Manglende effekter betyr ingen endring.
 
+Grensesnittene viser tall med høyst to desimaler, norsk desimalkomma og uten overflødige nuller. Dette er bare formatering; JSON-verdier, spilltilstand og beregninger beholder presisjonen sin. Et tall som vises som `1,23`, kan derfor fortsatt være `1.2345` når motoren vurderer en betingelse.
+
 Effekter gjennomføres én gang ved et godkjent valg eller en automatisk overgang. Å vise en hendelse igjen eller laste en lagret runde skal ikke gjennomføre effektene på nytt. Valgkravet sjekkes før valgets effekter brukes.
 
 ## Tid og lokasjon
 
 `time` er et klokkeslett på formen `HH:MM` for samme dag. I demoen har første temafest `10:00` og neste `12:00`. Hendelser og sluttblokker uten klokkeslett beholder sist angitte tid. Det beregnes ingen minutter for hvert valg.
+
+`showTime: false` skjuler klokkeslettet på den aktuelle hendelsen eller sluttblokken. Manglende felt eller `true` viser tiden som vanlig. Innstillingen arves ikke: neste hendelse viser tiden igjen med mindre den også har `showTime: false`. Tiden lagres og kontrolleres fortsatt i spilltilstanden; `getView().time` er `null` når tiden er skjult. Et eget `time` på en hendelse gjelder derfor tidslinjen selv om visningen er skjult.
 
 Valgfri `location` fungerer på samme måte: den oppdateres når den er angitt og beholdes ellers. Betingelsesblokker har verken klokkeslett eller lokasjon. Grafens koblinger bestemmer dagens faste hovedrekkefølge, mens sideveier kan møtes igjen. Testspilling og validering skal varsle om koblinger som sender klokken bakover.
 

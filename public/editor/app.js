@@ -2,6 +2,7 @@ import { describeIssue, pointerKey, validateStory } from "../js/validation.js";
 import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, layoutGraph, LAYOUT_VERSION, links, newStory, parseStory, readDraft, saveDraft, startPreview } from "./model.js";
 import { createGraph } from "./graph.js";
 import { initPanels } from "./panels.js";
+import { formatNumber } from "../js/numbers.js";
 
 const $ = id => document.getElementById(id);
 const types = { scene: "Hendelse", check: "Betingelse", end: "Slutt" };
@@ -16,6 +17,18 @@ let previewStory;
 let nodeError;
 const fields = new Map();
 let fieldSequence = 0;
+const textAreas = new Map();
+function growTextArea(input) {
+  if (!input.clientWidth) return;
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight + 2}px`;
+}
+const textAreaObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
+  for (const { target } of entries) {
+    if (textAreas.get(target) === target.clientWidth) continue;
+    textAreas.set(target, target.clientWidth); growTextArea(target);
+  }
+}) : null;
 const fieldKeys = { "Tittel": "title", "Blokk-ID": "id", "Hendelsestekst": "text", "Klokkeslett": "time", "Sted": "location", "Tekst på valget": "text", "Valg-ID": "id", "Utfalls-ID": "id", "Neste blokk": "next", "Risikohint (valgfritt)": "hint", "Tilgang til valget": "availableIf", "Sammenligning": "op", "Verdi": "value", "Flaggverdi": "value", "Historiens tittel": "title", "Historie-ID": "id", "Innholdsversjon": "version", "Beskrivelse": "description", "Startblokk": "start", "Visningsnavn": "label", "Nedre grense": "min", "Øvre grense": "max" };
 
 function fieldAt(path) {
@@ -66,7 +79,7 @@ function attempt(action) {
     $($("settings-dialog").open ? "settings-error" : "notice").textContent = error.message;
   }
 }
-function field(parent, label, value, action, { type = "text", options, area = false, commit = false, path } = {}) {
+function field(parent, label, value, action, { type = "text", options, area = false, compact = false, commit = false, path } = {}) {
   const wrapper = el("label", "", "field");
   wrapper.append(el("span", label));
   const input = document.createElement(options ? "select" : area ? "textarea" : "input");
@@ -80,10 +93,17 @@ function field(parent, label, value, action, { type = "text", options, area = fa
   if (type === "number") input.step = "any";
   input.value = value ?? "";
   input.addEventListener(options || commit ? "change" : "input", () => {
+    if (area) growTextArea(input);
     if (type === "number" && !Number.isFinite(Number(input.value))) return;
     attempt(() => action(type === "number" ? Number(input.value) : input.value));
   });
   wrapper.append(input); parent.append(wrapper);
+  if (area) {
+    input.rows = compact ? 2 : 5;
+    if (compact) input.className = "compact-text";
+    for (const previous of textAreas.keys()) if (previous.isConnected === false) { textAreaObserver?.unobserve(previous); textAreas.delete(previous); }
+    textAreas.set(input, input.clientWidth); growTextArea(input); textAreaObserver?.observe(input);
+  }
   path ??= parent.dataset.path !== undefined && fieldKeys[label] ? `${parent.dataset.path}/${fieldKeys[label]}` : undefined;
   if (path) {
     const error = el("span", "", "field-error");
@@ -210,8 +230,8 @@ function effectsEditor(parent, owner, getOwner, key) {
   const base = key === "shared" ? $("node-form").dataset.path : `${$("node-form").dataset.path}/${key}`;
   const effect = owner.effects ?? {};
   const parts = [];
-  for (const [id, value] of Object.entries(effect.stats ?? {})) parts.push(`${story().stats[id]?.label ?? id} ${value >= 0 ? "+" : ""}${value}`);
-  if (effect.score) parts.push(`Poeng ${effect.score >= 0 ? "+" : ""}${effect.score}`);
+  for (const [id, value] of Object.entries(effect.stats ?? {})) parts.push(`${story().stats[id]?.label ?? id} ${value >= 0 ? "+" : ""}${formatNumber(value)}`);
+  if (effect.score) parts.push(`Poeng ${effect.score >= 0 ? "+" : ""}${formatNumber(effect.score)}`);
   for (const [id, value] of Object.entries(effect.flags ?? {})) parts.push(`${id}: ${value ? "ja" : "nei"}`);
   details.append(el("summary", parts.length ? `Effekter: ${parts.join(", ")}` : "Effekter · ingen endringer"));
   help(details, "Tall legges til dagens verdi. Negativt tall trekker fra. Tomme flaggvalg lar flagget være uendret.");
@@ -284,7 +304,10 @@ function renderNode() {
     field(row, "Sted", node.location ?? "", value => editNode(current => {
       if (value) current.location = value; else delete current.location;
     }, "location"));
-    help(form, "Tom tid eller sted beholder verdien fra forrige hendelse.");
+    field(form, "Vis klokkeslett", node.showTime === false ? "false" : "true", value => editNode(current => {
+      if (value === "true") delete current.showTime; else current.showTime = false;
+    }, "showTime"), { options: [["true", "Vis tiden på denne hendelsen"], ["false", "Skjul tiden på denne hendelsen"]], path: `${form.dataset.path}/showTime` });
+    help(form, "Tom tid eller sted beholder verdien fra forrige hendelse. Skjul klokkeslett hvis tiden er irrelevant her; tidslinjen fortsetter uendret i neste hendelse.");
   }
   if (node.type === "end") { help(form, "Her avsluttes runden. En sluttblokk har ingen videre kobling."); return; }
   if (node.type === "scene") {
@@ -299,7 +322,7 @@ function renderNode() {
         () => editNode(current => { current.choices.splice(index, 1); }, "remove-choice", true),
         direction => editNode(current => moveItem(current, "choices", index, direction), "move-choice", true));
       const set = (key, value, rebuild = false) => editNode(current => { current.choices[index][key] = value; }, `choices/${index}/${key}`, rebuild);
-      field(box, "Tekst på valget", choice.text, value => set("text", value));
+      field(box, "Tekst på valget", choice.text, value => set("text", value), { area: true, compact: true });
       field(box, "Valg-ID", choice.id, value => set("id", value));
       field(box, "Neste blokk", choice.next, value => set("next", value), { options: nodeOptions() });
       const createNext = button(box, "Opprett neste hendelse", () => {
@@ -440,20 +463,31 @@ function openPlay() {
 }
 function renderPlay() {
   const view = previewGame.getView(); const screen = $("play-screen"); screen.replaceChildren();
-  screen.append(el("p", [view.time, view.location].filter(Boolean).join(" · "), "muted"), el("h3", view.title), el("p", view.text));
-  help(screen, [...view.stats.map(stat => `${stat.label}: ${stat.value}`), `Poeng: ${view.score}`].join(" · "));
+  const meta = el("p", [view.time, view.location].filter(Boolean).join(" · "), "muted");
+  meta.hidden = !meta.textContent;
+  screen.append(meta, el("h3", view.title), el("p", view.text));
+  help(screen, [...view.stats.map(stat => `${stat.label}: ${formatNumber(stat.value)}`), `Poeng: ${formatNumber(view.score)}`].join(" · "));
   for (const choice of view.choices) {
-    const item = button(screen, `[${choice.number}] ${choice.text}`, () => {
-      try {
-        previewGame.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: choice.id });
-        $("play-error").textContent = ""; renderPlay();
-      } catch (error) { $("play-error").textContent = error.message; }
-    });
+    const item = button(screen, `[${view.choices.length === 1 ? "Enter" : choice.number}] ${choice.text}`, () => choosePreview(view, choice));
     item.disabled = !choice.enabled;
+    if (choice.enabled && view.choices.length === 1) item.focus({ preventScroll: true });
     if (choice.hint || choice.disabledReason) help(screen, choice.enabled ? choice.hint : choice.disabledReason);
   }
   if (view.type === "end") help(screen, "Testen er avsluttet. Bruk Start test for en ny runde.");
 }
+function choosePreview(view, choice) {
+  try {
+    previewGame.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: choice.id });
+    $("play-error").textContent = ""; renderPlay();
+  } catch (error) { $("play-error").textContent = error.message; }
+}
+$("play-screen").addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !previewGame) return;
+  const view = previewGame.getView();
+  if (view.choices.length !== 1) return;
+  event.preventDefault();
+  if (!event.repeat && view.choices[0].enabled) choosePreview(view, view.choices[0]);
+});
 
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));

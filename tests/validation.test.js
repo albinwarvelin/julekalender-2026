@@ -53,6 +53,7 @@ const invalidShapes = [
   ["kobling fra sluttblokk", story => { story.nodes.at(-1).next = story.start; }],
   ["ukjent feltnavn", story => { story.nodes[0].typo = true; }],
   ["ugyldig klokkeslett", story => { story.nodes[0].time = "25:00"; }],
+  ["ugyldig tidsvisning", story => { story.nodes[0].showTime = "false"; }],
   ["ukjent formatversjon", story => { story.schemaVersion = 2; }],
   ["manglende sperreforklaring", story => { delete story.nodes.find(node => node.id === "disco_party").choices[0].unavailable; }],
   ["ugyldig flaggoperator", story => { story.nodes.find(node => node.id === "disco_party").choices[0].availableIf.op = "gt"; }],

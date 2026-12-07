@@ -3,7 +3,7 @@ import validateSchema from "./generated/story-schema.js";
 export const pointerKey = value => String(value).replaceAll("~", "~0").replaceAll("/", "~1");
 const unescapeKey = value => value.replaceAll("~1", "/").replaceAll("~0", "~");
 export const fieldLabels = {
-  id: "ID", title: "Tittel", text: "Hendelsestekst", time: "Klokkeslett", location: "Sted",
+  id: "ID", title: "Tittel", text: "Hendelsestekst", time: "Klokkeslett", showTime: "Vis klokkeslett", location: "Sted",
   next: "Neste blokk", hint: "Risikohint", reason: "Forklaring på sperringen", choices: "Spillerens valg",
   cases: "Utfall", fallback: "Ellers (fallback)", start: "Startblokk", label: "Visningsnavn",
   min: "Nedre grense", max: "Øvre grense", value: "Verdi", op: "Sammenligning",

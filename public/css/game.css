@@ -36,7 +36,7 @@ dd { margin: 0; color: #b6f5b6; }
 button, input { font: inherit; color: inherit; }
 button { min-height: 44px; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 1px solid #c4ffc4; outline-offset: 3px; }
-.choice-button { display: block; width: 100%; padding: 0.5rem 0.75rem; margin-left: -0.75rem; text-align: left; overflow-wrap: anywhere; }
+.choice-button { display: block; width: 100%; padding: 0.5rem 0.75rem; margin-left: -0.75rem; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .choice-button:hover:enabled, .choice-button:focus-visible { background: #172c1c; color: #e0ffe0; }
 .choice-button:disabled { color: #7f9784; cursor: not-allowed; }
 .choice-note { display: block; margin: 0 0 0.5rem 4ch; color: #9ac59a; font-size: 0.875rem; }

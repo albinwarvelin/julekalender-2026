@@ -112,7 +112,7 @@ export function createGame(input) {
       type: node.type,
       title: node.title,
       text: node.text,
-      time: state.time,
+      time: node.showTime === false ? null : state.time,
       location: state.location,
       score: state.score,
       stats: Object.entries(story.stats).map(([id, definition]) => ({ id, ...definition, value: state.stats[id] })),

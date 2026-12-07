@@ -6,6 +6,10 @@ Foreløpig finnes en spillbar konsollprototype, spillmotor, historievalidering o
 
 «Vis hele teksten» hopper over animasjonen. Nettleserens innstilling for redusert bevegelse viser teksten umiddelbart. Kommandolinjen vises for enheter med presis peker og støtte for hover, normalt PC med mus eller styreflate; på berøringsenheter brukes tekstvalgene.
 
+Når bare ett valg vises, merkes det med «Enter» i stedet for et nummer. På PC kan du trykke Enter med tom kommandolinje for å gå videre; valget kan også klikkes eller trykkes på mobil. Ved flere valg vises de vanlige numrene. Dette gjelder også testspillingen i editoren.
+
+Stats og poeng vises med norsk desimalkomma, høyst to desimaler og uten overflødige nuller, for eksempel `1,2` og `1,23`. Avrundingen gjelder bare visningen; motoren beholder den fulle presisjonen i beregninger og betingelser.
+
 ## Lokal utvikling
 
 Du trenger Node.js 22 eller nyere til utviklingsverktøyene. Kjør fra prosjektmappen:
@@ -36,7 +40,7 @@ Kommandoene kjører lokalt og trenger ingen NTNU-tilkobling. Første installasjo
 
 Kjør `npm run dev` og åpne [http://127.0.0.1:4173/editor/](http://127.0.0.1:4173/editor/). Editorens første oppstart åpner demoen; senere åpnes det siste nettleserutkastet. «Ny historie» gir en tom historie med en starthendelse og en avslutning.
 
-1. Velg en blokk i listen eller kartet. Rediger teksten, klokkeslettet og valgene i sidepanelet.
+1. Velg en blokk i listen eller kartet. Rediger teksten, klokkeslettet og valgene i sidepanelet. Hendelsestekst og valgtekst har tekstfelt som vokser med innholdet og tilpasser seg panelbredden. «Vis klokkeslett» lar deg skjule tiden på akkurat denne hendelsen, uten å endre tidslinjen videre i historien.
 2. Dra fra et nummerert punkt under en blokk til neste blokk eller inngangen øverst på den. Punktene følger rekkefølgen på valgene og betingelsesutfallene; «E» er «Ellers». Escape eller slipp på bakgrunnen avbryter koblingen. Med tastatur kan du aktivere utgangspunktet med Enter og deretter aktivere inngangen på målblokken. Du kan også bruke «Neste blokk» i sidepanelet. «Opprett neste hendelse» oppretter og kobler inn en ny hendelse direkte. Den gamle fortsettelsen beholdes etter den nye blokken, kartet ordnes ovenfra og ned, og tittelen markeres slik at du kan skrive med en gang. Hele handlingen kan angres. Tilgangskrav sperrer eller skjuler valget. Et forsøk som kan mislykkes, kobles til en betingelsesblokk med utfall og «Ellers».
 3. Utvid «Effekter» for å endre stats, poeng og flagg. «Historieinnstillinger» styrer stats, grenser, startverdier og flagg.
 4. Grafen flyter ovenfra og ned, med sideveier ved siden av hverandre. Dra blokker for å feste øvre venstre hjørne til nærmeste prikk i rutenettet. Prikkene følger kartet ved zoom og panorering. Nye og automatisk ordnede blokker følger også rutenettet; eksisterende plasseringer beholdes til du flytter blokken eller bruker «Ordne graf». Eldre utkast og prosjektfiler legges automatisk om til loddrett retning første gang de åpnes; omleggingen kan angres. Nyere prosjektfiler beholder plasseringene dine. Angre/gjør om gjelder både innhold og plassering.

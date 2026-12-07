@@ -15,6 +15,7 @@ class Element {
   set textContent(value) { this.text = String(value); this.children = []; }
   get textContent() { return this.text + this.children.map(child => child.textContent).join(" "); }
   get firstChild() { return this.children[0]; }
+  get scrollHeight() { return Math.max(40, Math.ceil(this.value.length / Math.max(1, Math.floor(this.clientWidth / 8))) * 24 + (this.value.match(/\n/g)?.length ?? 0) * 24); }
   get parentElement() { return this.parent; }
   set innerHTML(value) { throw new Error("Tekst skal aldri tolkes som HTML."); }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
@@ -45,7 +46,7 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
     element.hidden = /\bhidden\b/.test(match[0]); element.disabled = /\bdisabled\b/.test(match[0]);
     return [match[2], element];
   }));
-  const names = ["document", "window", "localStorage", "fetch", "confirm", "setTimeout", "clearTimeout"];
+  const names = ["document", "window", "localStorage", "fetch", "confirm", "setTimeout", "clearTimeout", "ResizeObserver"];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL;
   const storage = new Map(draft === undefined ? [] : [[DRAFT_KEY, draft]]);
@@ -53,6 +54,12 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
   elements.get("workspace").clientWidth = 1440;
   const downloaded = []; const timers = new Map(); let timerId = 0;
   let pointTarget;
+  const resizeObservers = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); resizeObservers.push(this); }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+  };
   globalThis.document = {
     body: new Element("body"),
     getElementById(id) { assert.ok(elements.has(id), `Mangler ${id}`); return elements.get(id); },
@@ -88,6 +95,7 @@ async function load(t, { draft, panels, failStorage = false, status = 200, confi
   }
   return {
     get, storage, downloaded, windowListeners, findField, findButton, confirmations,
+    resizeText(input, width) { input.clientWidth = width; for (const observer of resizeObservers) if (observer.targets.has(input)) observer.callback([{ target: input }]); },
     pointTo(element) { pointTarget = element; },
     async shortcut(key, options = {}) {
       let prevented = false;
@@ -544,4 +552,49 @@ test("lagrede panelbredder gjenopprettes og tilpasses et smalere vindu", async t
   workspace.clientWidth = 1000; await ui.windowListeners.resize();
   assert.equal(workspace.style["--inspector-width"], "484px");
   assert.equal(workspace.style["--nav-width"], "260px");
+});
+
+test("hendelsestekst og valg har tekstfelt som vokser ved skriving og smalere panel", async t => {
+  const ui = await load(t); const form = ui.get("node-form");
+  const text = "Lang tekst med linjeskift\n".repeat(20);
+  for (const label of ["Hendelsestekst", "Tekst på valget"]) {
+    const input = ui.findField(form, label);
+    assert.equal(input.tagName, "textarea");
+    await ui.input(form, label, text);
+    assert.equal(input.style.height, `${input.scrollHeight + 2}px`);
+    const oldHeight = parseFloat(input.style.height);
+    ui.resizeText(input, 200);
+    assert.ok(parseFloat(input.style.height) > oldHeight);
+    await ui.input(form, label, "Kort tekst");
+    assert.ok(parseFloat(input.style.height) < oldHeight);
+  }
+});
+
+test("klokkeslett kan skjules per hendelse og bevares ved eksport og testspill", async t => {
+  const ui = await load(t);
+  await ui.input(ui.get("node-form"), "Vis klokkeslett", "false", "change");
+  assert.equal(ui.data().nodes[0].showTime, false);
+  await ui.get("save-project").click();
+  assert.equal(JSON.parse(await ui.downloaded[0].text()).story.nodes[0].showTime, false);
+  await ui.get("play").click(); await ui.findButton(ui.get("play-setup"), "Start test").click();
+  assert.doesNotMatch(ui.get("play-screen").textContent, /10:00/);
+  await ui.get("close-play").click();
+  await ui.input(ui.get("node-form"), "Vis klokkeslett", "true", "change");
+  assert.equal(Object.hasOwn(ui.data().nodes[0], "showTime"), false);
+});
+
+test("testspill bruker Enter for ett valg og viser stats med høyst to desimaler", async t => {
+  const data = copyDemo(); data.initialState.stats.energy = 55.123456; data.initialState.score = 1.2000000000000002;
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  await ui.get("play").click(); await ui.findButton(ui.get("play-setup"), "Start test").click();
+  assert.match(ui.get("play-screen").textContent, /55,12/);
+  assert.match(ui.get("play-screen").textContent, /Poeng: 1,2/);
+  await ui.get("play-screen").querySelector("button").click();
+  assert.match(ui.get("play-screen").textContent, /\[Enter\] Gjør deg klar til neste fest/);
+  assert.equal(document.activeElement.tagName, "button");
+  let prevented = false;
+  await ui.get("play-screen").fire("keydown", { key: "Enter", repeat: true, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true); assert.match(ui.get("play-screen").textContent, /Leteaksjonen/);
+  await ui.get("play-screen").fire("keydown", { key: "Enter", preventDefault() {} });
+  assert.match(ui.get("play-screen").textContent, /Veien videre/);
 });

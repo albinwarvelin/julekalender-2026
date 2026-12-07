@@ -234,3 +234,30 @@ test("ugyldig historie avvises med valideringsfeil", () => {
   const story = copyDemo(); story.nodes[0].choices[0].next = "missing";
   assert.throws(() => createGame(story), error => error.code === "invalid-story" && error.errors.some(item => item.code === "missing-target"));
 });
+
+test("skjult klokkeslett gjelder bare aktuell hendelse og endrer ikke tidslinjen", () => {
+  const story = copyDemo(); story.nodes[0].showTime = false;
+  const game = createGame(story);
+  assert.equal(game.getView().time, null);
+  assert.equal(game.getState().time, "10:00");
+  choose(game, "help_friend");
+  assert.equal(game.getView().time, "10:00");
+  assert.equal(game.getState().time, "10:00");
+});
+
+test("også sluttblokker kan skjule klokkeslett uten å endre lagret tid", () => {
+  const story = copyDemo(); story.start = "end_home";
+  const ending = story.nodes.find(n => n.id === story.start);
+  ending.time = "15:00"; ending.showTime = false;
+  const game = createGame(story);
+  assert.equal(game.getView().time, null);
+  assert.equal(game.getState().time, "15:00");
+});
+
+test("visningsavrunding endrer ikke stats, poeng eller betingelser i motoren", () => {
+  const story = copyDemo(); story.initialState.stats.energy = 1.2345;
+  story.nodes[0].choices[0].effects = { stats: { energy: 0.0001 }, score: 0.12345 };
+  const game = createGame(story); choose(game, "help_friend");
+  assert.equal(game.getView().stats[0].value, 1.2346);
+  assert.equal(game.getState().score, 0.12345);
+});

@@ -1,4 +1,5 @@
 import { createGame } from "./engine.js";
+import { formatNumber } from "./numbers.js";
 
 const transcript = document.getElementById("transcript");
 const choices = document.getElementById("choices");
@@ -41,7 +42,8 @@ function showScene(view) {
   stopTyping();
   const scene = document.createElement("article");
   scene.className = "scene";
-  scene.append(element("p", [view.time, view.location].filter(Boolean).join(" · "), "scene-meta"));
+  const meta = element("p", [view.time, view.location].filter(Boolean).join(" · "), "scene-meta");
+  meta.hidden = !meta.textContent; scene.append(meta);
   scene.append(element("h3", view.title));
   const copy = element("div", "", "scene-copy");
   const source = element("p", view.text, "scene-text scene-source");
@@ -68,19 +70,24 @@ function showScene(view) {
 }
 
 function renderControls(view) {
-  document.getElementById("clock").textContent = view.time ? `Klokken ${view.time}` : "Klokken —";
-  document.getElementById("score").textContent = `Poeng: ${view.score}`;
+  const clock = document.getElementById("clock");
+  clock.textContent = view.time ? `Klokken ${view.time}` : "";
+  clock.hidden = !view.time;
+  document.getElementById("score").textContent = `Poeng: ${formatNumber(view.score)}`;
   stats.replaceChildren();
   for (const stat of view.stats) {
     const group = document.createElement("div");
-    group.append(element("dt", `${stat.label}:`), element("dd", String(stat.value)));
+    group.append(element("dt", `${stat.label}:`), element("dd", formatNumber(stat.value)));
     stats.append(group);
   }
   choices.replaceChildren();
   interaction.hidden = view.type === "end";
+  const single = view.choices.length === 1;
+  command.placeholder = single ? "Trykk Enter for å gå videre …" : "Skriv et nummer …";
+  command.setAttribute("aria-label", single ? "Trykk Enter for å gå videre" : "Skriv nummeret på et valg og trykk Enter");
   for (const choice of view.choices) {
     const item = document.createElement("li");
-    const button = element("button", `[${choice.number}] ${choice.text}`, "choice-button");
+    const button = element("button", `[${single ? "Enter" : choice.number}] ${choice.text}`, "choice-button");
     button.type = "button";
     button.disabled = !choice.enabled;
     button.addEventListener("click", () => makeChoice(view, choice));
@@ -134,11 +141,11 @@ form.addEventListener("submit", event => {
   const view = game.getView();
   if (view.type === "end") return;
   const input = command.value.trim();
-  const choice = /^[1-9][0-9]*$/.test(input)
+  const choice = input === "" && view.choices.length === 1 ? view.choices[0] : /^[1-9][0-9]*$/.test(input)
     ? view.choices.find(item => item.number === Number(input))
     : null;
   if (!choice) {
-    errorMessage.textContent = "Skriv nummeret på et av valgene som vises.";
+    errorMessage.textContent = view.choices.length === 1 ? "Trykk Enter uten å skrive et nummer, eller klikk på valget for å gå videre." : "Skriv nummeret på et av valgene som vises.";
   } else if (!choice.enabled) {
     errorMessage.textContent = choice.disabledReason;
   } else {
