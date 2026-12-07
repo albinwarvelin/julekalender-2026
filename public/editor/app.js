@@ -79,7 +79,7 @@ function attempt(action) {
     $($("settings-dialog").open ? "settings-error" : "notice").textContent = error.message;
   }
 }
-function field(parent, label, value, action, { type = "text", options, area = false, compact = false, commit = false, path } = {}) {
+function field(parent, label, value, action, { type = "text", options, area = false, compact = false, commit = false, path, tip } = {}) {
   const wrapper = el("label", "", "field");
   wrapper.append(el("span", label));
   const input = document.createElement(options ? "select" : area ? "textarea" : "input");
@@ -110,6 +110,12 @@ function field(parent, label, value, action, { type = "text", options, area = fa
     error.id = `field-error-${fieldSequence++}`;
     input.setAttribute("aria-describedby", error.id);
     wrapper.append(error); fields.set(path, { input, error });
+  }
+  if (tip) {
+    input.title = tip;
+    const hint = el("span", tip, "sr-only"); hint.id = `field-tip-${fieldSequence++}`;
+    input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), hint.id].filter(Boolean).join(" "));
+    wrapper.append(hint);
   }
   return input;
 }
@@ -177,6 +183,8 @@ function renderOverview() {
   const snapshot = editor.snapshot(); const data = snapshot.story;
   if (!data.nodes.some(node => node.id === selected)) selected = data.nodes[0].id;
   $("story-name").textContent = data.title;
+  $("settings").title = `Historieinnstillinger · ${data.title}`;
+  document.title = `${data.title} · Historie-editor`;
   $("node-count").textContent = `(${data.nodes.length})`;
   $("undo").disabled = !editor.canUndo(); $("redo").disabled = !editor.canRedo();
   const query = $("search").value.toLocaleLowerCase("nb");
@@ -293,8 +301,7 @@ function renderNode() {
   field(form, "Tittel", node.title, value => editNode(current => { current.title = value; }, "title"));
   field(form, "Blokk-ID", node.id, value => {
     editor.rename(selected, value.trim()); selected = value.trim(); changed();
-  }, { commit: true });
-  help(form, "ID-er bruker små engelske bokstaver (a–z), tall og understrek (_), og starter med en bokstav. Koblingene oppdateres automatisk når du endrer blokk-ID.");
+  }, { commit: true, tip: "ID-er bruker små engelske bokstaver (a–z), tall og understrek (_), og starter med en bokstav. Koblingene oppdateres automatisk når du endrer blokk-ID." });
   if (node.type !== "check") {
     field(form, "Hendelsestekst", node.text, value => editNode(current => { current.text = value; }, "text"), { area: true });
     const row = el("div", "", "field-row"); row.dataset.path = form.dataset.path; form.append(row);

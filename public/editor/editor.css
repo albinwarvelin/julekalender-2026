@@ -16,7 +16,7 @@ input, textarea, select { width: 100%; background: #171d28; border: 1px solid #4
 textarea { resize: vertical; min-height: 8rem; overflow: hidden; }
 textarea.compact-text { min-height: 3.5rem; }
 input[type=checkbox] { width: 1.1rem; min-height: 0; height: 1.1rem; }
-.app-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1rem 1.25rem; background: #1d2430; border-bottom: 1px solid var(--line); }
+.app-header { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 1rem; padding: 1rem 1.25rem; background: #1d2430; border-bottom: 1px solid var(--line); }
 #story-name { color: var(--muted); font-size: 0.875rem; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .toolbar button { font-size: 0.875rem; }
@@ -41,7 +41,9 @@ input[type=checkbox] { width: 1.1rem; min-height: 0; height: 1.1rem; }
 .node-item[aria-current=true] { background: #293b57; border-color: var(--accent); }
 .graph-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .graph-toolbar { padding: 0.75rem 1rem 0.25rem; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-.graph-help { padding: 0.25rem 1rem 0.75rem; font-size: 0.875rem; color: var(--muted); }
+.graph-hint { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid #657fa9; border-radius: 50%; color: var(--muted); cursor: help; }
+.graph-hint [role=tooltip] { position: absolute; z-index: 5; top: 100%; left: 0; width: min(330px, 70vw); padding: 0.7rem; border: 1px solid #657fa9; border-radius: 6px; background: #202b3e; color: #e4e9f2; font-size: 0.875rem; visibility: hidden; }
+.graph-hint:hover [role=tooltip], .graph-hint:focus-within [role=tooltip] { visibility: visible; }
 #zoom-label { font-size: 0.875rem; min-width: 3.5rem; text-align: center; }
 #graph-viewport { flex: 1; min-height: 320px; overflow: clip; position: relative; background: #141923 radial-gradient(#3c4557 1px, transparent 1px); cursor: grab; touch-action: none; }
 #graph-canvas { position: absolute; inset: 0; }

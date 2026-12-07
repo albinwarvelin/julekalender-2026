@@ -8,7 +8,7 @@
   </head>
   <body>
     <header class="app-header">
-      <div><h1>Historie-editor</h1><p id="story-name">O-Dag Simulator</p></div>
+      <div class="sr-only"><h1>Historie-editor</h1><p id="story-name">O-Dag Simulator</p></div>
       <div class="toolbar" aria-label="Historieverktøy">
         <button id="new-story">Ny historie</button>
         <button id="undo" title="Angre (Ctrl+Z)" disabled>Angre</button><button id="redo" title="Gjør om (Ctrl+Y eller Ctrl+Shift+Z)" disabled>Gjør om</button>
@@ -28,10 +28,9 @@
       </aside>
       <div id="resize-left" class="panel-resizer" role="separator" tabindex="0" aria-label="Bredde på blokkliste" aria-orientation="vertical" title="Dra for å endre bredde. Piltaster justerer; dobbeltklikk tilbakestiller."></div>
       <section class="graph-pane" aria-label="Historiegraf">
-        <div class="graph-toolbar"><h2>Historiekart</h2><div class="toolbar"><button id="zoom-out" aria-label="Zoom ut">−</button><span id="zoom-label">100 %</span><button id="zoom-in" aria-label="Zoom inn">+</button><button id="center">Vis valgt</button><button id="arrange">Ordne graf</button></div></div>
-        <p class="graph-help">Dra fra et nummer til neste blokk for å koble dem. E betyr «Ellers». Escape avbryter. Dra bakgrunnen fritt i alle retninger. Rull for å panorere; Ctrl + rull zoomer ved pekeren. Dra skillelinjene for å gi sidepanelene mer plass.</p>
+        <div class="graph-toolbar"><h2 class="sr-only">Historiekart</h2><span class="graph-hint" tabindex="0" aria-label="Hjelp til historiekartet" aria-describedby="graph-help">?<span id="graph-help" role="tooltip">Dra fra et nummer til neste blokk for å koble dem. E betyr «Ellers». Escape avbryter. Dra bakgrunnen fritt i alle retninger. Rull for å panorere; Ctrl + rull zoomer ved pekeren. Dra skillelinjene for å gi sidepanelene mer plass.</span></span><div class="toolbar"><button id="zoom-out" aria-label="Zoom ut">−</button><span id="zoom-label">100 %</span><button id="zoom-in" aria-label="Zoom inn">+</button><button id="center">Vis valgt</button><button id="arrange">Ordne graf</button></div></div>
         <div id="graph-viewport" tabindex="0" aria-label="Flyttbart historiekart"><div id="graph-canvas"><div id="graph-world"></div></div></div>
-        <details id="validation" class="validation" open><summary id="validation-summary">Validering</summary><p class="help">Feil må rettes før testspill. Trykk på en feil for å gå direkte til feltet. Varsler stopper ikke testspill.</p><div id="issues"></div></details>
+        <details id="validation" class="validation" open><summary id="validation-summary" title="Feil må rettes før testspill. Trykk på en feil for å gå direkte til feltet. Varsler stopper ikke testspill.">Validering</summary><div id="issues"></div></details>
       </section>
       <div id="resize-right" class="panel-resizer" role="separator" tabindex="0" aria-label="Bredde på redigeringspanel" aria-orientation="vertical" title="Dra for å endre bredde. Piltaster justerer; dobbeltklikk tilbakestiller."></div>
       <aside class="inspector" aria-label="Rediger valgt blokk"><div id="node-form"></div></aside>
