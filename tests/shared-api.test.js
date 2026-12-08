@@ -75,6 +75,21 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
     current = await request("Isak", "poll", { revision: -1 });
   });
 
+  await t.test("tilfeldige utfall og frivillig prosentvisning deles gjennom PHP", async () => {
+    const draft = structuredClone(current.project);
+    const random = { id: "roll", type: "random", title: "Et forsøk", probability: 30, effects: { score: -1 }, success: { next: "ending", effects: { score: 10 } }, failure: { next: "ending" } };
+    const choice = { id: "risk", type: "scene", title: "Bli med?", text: "Velg", choices: [{ id: "yes", text: "Bli med", next: "roll", showProbability: true }, { id: "no", text: "La være", next: "ending" }] };
+    draft.story.nodes.push(random, choice);
+    current = await request("Albin", "replace", { revision: current.revision, project: draft });
+    const received = await request("Peter", "poll", { revision: -1 });
+    assert.deepEqual(received.project, draft);
+    const invalid = structuredClone(draft); invalid.story.nodes.at(-1).choices[0].showProbability = "yes";
+    await request("Peter", "replace", { revision: current.revision, project: invalid }, 400);
+    const saved = await request("Peter", "save", { revision: current.revision, delta: true, changes: [{ key: "node:roll", version: current.versions["node:roll"], value: { node: { ...random, probability: 45 }, position: null } }] });
+    assert.equal(saved.changes[0].value.node.probability, 45);
+    current = await request("Isak", "poll", { revision: -1 });
+  });
+
   await t.test("deltasvar inneholder endringer fra andre, slettinger og nyeste verdi etter flere revisjoner", async () => {
     const since = current.revision;
     const ending = current.project.story.nodes.find(node => node.id === "ending");

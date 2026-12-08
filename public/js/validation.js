@@ -10,6 +10,7 @@ export const fieldLabels = {
   min: "Nedre grense", max: "Øvre grense", value: "Verdi", op: "Sammenligning",
   version: "Innholdsversjon", description: "Beskrivelse", score: "Poeng", availableIf: "Tilgangskrav", when: "Krav",
   fields: "Spørsmål til spilleren", variable: "Variabel", prompt: "Spørsmål", type: "Type",
+  probability: "Sannsynlighet for suksess (%)", showProbability: "Informasjon om risiko", success: "Lykkes", failure: "Mislykkes",
 };
 
 export function describeIssue(story, issue) {
@@ -21,6 +22,7 @@ export function describeIssue(story, issue) {
     if (parts[2] === "choices") context.push(`valg ${Number(parts[3]) + 1}`);
     if (parts[2] === "cases") context.push(`utfall ${Number(parts[3]) + 1}`);
     if (parts[2] === "fallback") context.push("Ellers");
+    if (parts[2] === "success" || parts[2] === "failure") context.push(fieldLabels[parts[2]]);
     if (parts[2] === "fields") context.push(`spørsmål ${Number(parts[3]) + 1}`);
   } else {
     context.push(parts[0] === "variables" || parts[0] === "stats" || (parts[0] === "initialState" && ["stats", "flags", "variables"].includes(parts[1])) ? "Variabler" : "Historieinnstillinger");
@@ -51,15 +53,17 @@ function schemaMessage(error, story) {
       return "Skriv tekst i feltet. Det kan ikke være tomt eller bare inneholde mellomrom.";
     case "minItems": return error.instancePath.endsWith("/choices") ? "Legg til minst ett valg med knappen «Legg til valg»." : error.instancePath.endsWith("/cases") ? "Legg til minst ett utfall med knappen «Legg til utfall»." : error.instancePath.endsWith("/fields") ? "Legg til minst ett spørsmål med knappen «Legg til spørsmål»." : `Listen må ha minst ${params.limit} element.`;
     case "minimum": return `Verdien må være minst ${params.limit}.`;
+    case "maximum": return `Verdien kan være høyst ${params.limit}.`;
     case "const": return `Verdien må være «${params.allowedValue}».`;
     case "enum": return `Tillatte verdier: ${params.allowedValues.join(", ")}.`;
     case "oneOf": return "Verdien må passe én av de tillatte blokk- eller betingelsestypene.";
-    case "discriminator": return "Ukjent eller manglende blokktype. Bruk scene, check, end, start eller input.";
+    case "discriminator": return "Ukjent eller manglende blokktype. Bruk scene, check, random, end, start eller input.";
     default: return "Verdien oppfyller ikke historieformatet.";
   }
 }
 
 function edges(node, path) {
+  if (node.type === "random") return ["success", "failure"].map(key => ({ next: node[key].next, path: `${path}/${key}/next` }));
   if (isInput(node)) return [{ next: node.next, path: `${path}/next` }];
   if (node.type === "scene") {
     return node.choices.map((choice, index) => ({ next: choice.next, path: `${path}/choices/${index}/next` }));
@@ -147,12 +151,16 @@ export function validateStory(story) {
     if (node.type === "scene") {
       checkIds(node.choices, `${path}/choices`);
       for (const [index, choice] of node.choices.entries()) {
+        if (choice.showProbability && nodes.get(choice.next)?.type !== "random") issue(errors, "probability-target", `${path}/choices/${index}/showProbability`, "Koble valget direkte til en tilfeldighetsblokk, eller velg en annen informasjon om risiko.");
         checkCondition(choice.availableIf, `${path}/choices/${index}/availableIf`);
         checkEffects(choice.effects, `${path}/choices/${index}/effects`);
       }
       if (node.choices.every(choice => choice.availableIf)) {
         issue(warnings, "conditional-dead-end", path, "Alle valg har tilgangskrav. Noen spilltilstander kan bli låst her.");
       }
+    } else if (node.type === "random") {
+      checkEffects(node.effects, `${path}/effects`);
+      for (const key of ["success", "failure"]) checkEffects(node[key].effects, `${path}/${key}/effects`);
     } else if (node.type === "check") {
       checkIds(node.cases, `${path}/cases`);
       checkEffects(node.effects, `${path}/effects`);
@@ -198,7 +206,7 @@ export function validateStory(story) {
   function visit(id) {
     if (active.has(id)) {
       const cycle = trail.slice(trail.indexOf(id));
-      const automatic = cycle.every(item => nodes.get(item).type === "check");
+      const automatic = cycle.every(item => ["check", "random"].includes(nodes.get(item).type));
       issue(warnings, automatic ? "automatic-cycle" : "cycle", paths.get(id),
         `Mulig ${automatic ? "automatisk " : ""}løkke: ${[...cycle, id].join(" → ")}.`);
       return;

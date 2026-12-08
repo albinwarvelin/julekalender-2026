@@ -2,6 +2,8 @@ import { validateStory } from "../js/validation.js";
 import { createGame } from "../js/engine.js";
 import { isInput } from "../js/variables.js";
 import { formatNumber } from "../js/numbers.js";
+import { orderLayers } from "./layout.js";
+import { labelSize, routeConnections, routingScore, wrapLabel } from "./routing.js";
 
 export const DRAFT_KEY = "odag.editor.draft.v1";
 export const LAYOUT_VERSION = 2;
@@ -35,8 +37,10 @@ export function newStory() {
 export function links(story) {
   return story.nodes.flatMap(node => {
     const items = node.type === "scene" ? node.choices.map(choice => [choice.next, choice.text])
+      : node.type === "random" ? [[node.success.next, `${formatNumber(node.probability)} % · Lykkes`], [node.failure.next, `${formatNumber(100 - node.probability)} % · Mislykkes`]]
       : node.type === "check" ? [...node.cases.map(item => [item.next, conditionLabel(story, item.when)]), [node.fallback.next, "Ellers"]] : isInput(node) ? [[node.next, "Fortsett"]] : [];
-    return items.map(([to, label], index) => ({ from: node.id, to, label, index }));
+    return items.map(([to, label], index) => ({ from: node.id, to, label, index,
+      port: isInput(node) ? "↵" : node.type === "check" && index === node.cases.length ? "E" : String(index + 1) }));
   });
 }
 
@@ -57,19 +61,24 @@ function uniqueId(story, base) {
 }
 
 function createNode(story, type, next) {
-  if (!["scene", "check", "end", "input", "start"].includes(type)) throw new Error("Ukjent blokktype.");
+  if (!["scene", "check", "random", "end", "input", "start"].includes(type)) throw new Error("Ukjent blokktype.");
   const node = { id: uniqueId(story, `${type}_1`), type, title: type === "scene" ? "Ny hendelse" : type === "check" ? "Ny betingelse" : "Ny avslutning" };
   if (isInput(node)) Object.assign(node, { title: type === "start" ? "Start" : "Nytt spørsmål", text: "Skriv hva som skjer her.", fields: [], next });
   else if (type === "scene") Object.assign(node, { text: "Skriv hva som skjer her.", choices: [{ id: "continue", text: "Fortsett", next }] });
   else if (type === "end") node.text = "Skriv hvordan historien avsluttes.";
+  else if (type === "random") Object.assign(node, { title: "Tilfeldig utfall", probability: 50, success: { next }, failure: { next } });
   else Object.assign(node, { cases: [{ id: "outcome_1", when: defaultCondition(story), next }], fallback: { next } });
   return node;
+}
+
+function transitionItems(node) {
+  return node.choices ?? node.cases ?? (node.type === "random" ? [node.success, node.failure] : []);
 }
 
 function renameLinks(story, from, to) {
   if (story.start === from) story.start = to;
   for (const node of story.nodes) {
-    for (const item of node.choices ?? node.cases ?? []) if (item.next === from) item.next = to;
+    for (const item of transitionItems(node)) if (item.next === from) item.next = to;
     if (node.fallback?.next === from) node.fallback.next = to;
     if (isInput(node) && node.next === from) node.next = to;
   }
@@ -151,7 +160,7 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         if (!node || !["scene", "input"].includes(node.type) || !["scene", "input"].includes(type)) throw new Error("Bare hendelser og inndatablokker kan byttes mellom disse typene.");
         if (type === node.type) return;
         if (type === "input") {
-          if (node.choices.length > 1 || node.choices.some(choice => choice.availableIf || choice.hint)) throw new Error("Behold ett valg uten tilgangskrav eller risikohint før du bytter til inndata. Da bevares veien videre.");
+          if (node.choices.length > 1 || node.choices.some(choice => choice.availableIf || choice.hint || choice.showProbability)) throw new Error("Behold ett valg uten tilgangskrav eller risikoinformasjon før du bytter til inndata. Da bevares veien videre.");
           node.next = node.choices[0]?.next ?? ""; node.fields = [];
           if (node.choices[0]?.effects) node.effects = node.choices[0].effects;
           delete node.choices;
@@ -162,14 +171,15 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         node.type = type;
       });
     },
-    addAfterChoice(nodeId, index) {
+    addAfterChoice(nodeId, index, type = "scene") {
       let id;
       change((story, positions) => {
         const parent = story.nodes.find(node => node.id === nodeId);
         if (parent?.type !== "scene" || !Number.isInteger(index) || !parent.choices[index]) throw new Error("Valget finnes ikke i denne hendelsen.");
         const choice = parent.choices[index];
+        if (!["scene", "random"].includes(type)) throw new Error("Velg hendelse eller tilfeldighet.");
         const next = choice.next || (story.nodes.find(node => node.type === "end")?.id ?? "");
-        const node = createNode(story, "scene", next);
+        const node = createNode(story, type, next);
         if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
         id = node.id; story.nodes.push(node); choice.next = id;
         for (const key of Object.keys(positions)) delete positions[key];
@@ -185,7 +195,7 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         copyId = uniqueId(story, `${id}_copy${idSuffix ? "_" + idSuffix : ""}`);
         const copy = structuredClone(original);
         copy.id = copyId; copy.title += " (kopi)";
-        for (const item of copy.choices ?? copy.cases ?? []) if (item.next === id) item.next = copyId;
+        for (const item of transitionItems(copy)) if (item.next === id) item.next = copyId;
         if (copy.fallback?.next === id) copy.fallback.next = copyId;
         if (isInput(copy) && copy.next === id) copy.next = copyId;
         if (copy.type === "start") copy.type = "input";
@@ -200,7 +210,7 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         if (!story.nodes.some(node => node.id === id)) throw new Error("Blokken finnes ikke.");
         story.nodes = story.nodes.filter(node => node.id !== id);
         for (const node of story.nodes) {
-          for (const item of node.choices ?? node.cases ?? []) if (item.next === id) item.next = "";
+          for (const item of transitionItems(node)) if (item.next === id) item.next = "";
           if (node.fallback?.next === id) node.fallback.next = "";
           if (isInput(node) && node.next === id) node.next = "";
         }
@@ -213,6 +223,7 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         if (!story.nodes.some(item => item.id === targetId)) throw new Error("Målblokken finnes ikke.");
         if (!Number.isInteger(index) || index < 0) throw new Error("Koblingspunktet finnes ikke.");
         const target = node?.type === "scene" ? node.choices[index]
+          : node?.type === "random" ? [node.success, node.failure][index]
           : node?.type === "check" ? (index === node.cases.length ? node.fallback : node.cases[index]) : node && isInput(node) && index === 0 ? node : null;
         if (!target) throw new Error("Koblingspunktet finnes ikke.");
         target.next = targetId;
@@ -269,13 +280,15 @@ export function readDraft(text) {
   for (const variable of Object.values(probe.variables ?? {})) variable.label = "Variabel";
   for (const node of probe.nodes) {
     node.id = "draft"; node.title = "Utkast";
-    if (node.type !== "check") {
+    if (!["check", "random"].includes(node.type)) {
       node.text = "Utkast";
       if (Object.hasOwn(node, "time")) node.time = "00:00";
       if (Object.hasOwn(node, "location")) node.location = "Utkast";
     }
-    for (const item of node.choices ?? node.cases ?? []) {
-      item.id = "draft"; item.next = "draft";
+    if (node.type === "random" && typeof node.probability === "number" && Number.isFinite(node.probability)) node.probability = 50;
+    for (const item of transitionItems(node)) {
+      if (node.type !== "random") item.id = "draft";
+      item.next = "draft";
       if (Object.hasOwn(item, "text")) item.text = "Utkast";
       if (Object.hasOwn(item, "hint")) item.hint = "Utkast";
       if (item.unavailable) item.unavailable.reason = "Utkast";
@@ -301,10 +314,30 @@ export function saveDraft(storage, snapshot) {
 
 export function layoutGraph(story, saved = {}, dimensions = {}) {
   const positions = cleanPositions(saved);
+  // Ordinary edits keep the saved layout; only missing positions need arranging.
+  if (story.nodes.every(node => Object.hasOwn(positions, node.id))) return positions;
+  if (!Object.keys(positions).length) return arrangeGraph(story, dimensions).positions;
+  return buildLayout(story, positions, dimensions).positions;
+}
+
+export function arrangeGraph(story, dimensions = {}) {
+  let best, bestScore;
+  for (const passes of [0, 2, 4]) {
+    const candidate = buildLayout(story, {}, dimensions, passes);
+    const blocks = Object.fromEntries(story.nodes.map(node => [node.id, { ...candidate.positions[node.id], ...(dimensions[node.id] ?? nodeDimensions(node)) }]));
+    const score = routingScore(routeConnections(links(story), blocks, candidate.corridors), blocks);
+    const difference = bestScore ? score.findIndex((value, i) => Math.abs(value - bestScore[i]) > 0.001) : -1;
+    if (!best || (difference >= 0 && score[difference] < bestScore[difference])) { best = candidate; bestScore = score; }
+  }
+  return best;
+}
+
+function buildLayout(story, positions, dimensions, alignmentPasses = 3) {
   const sizes = Object.fromEntries(story.nodes.map(node => [node.id, dimensions[node.id] ?? nodeDimensions(node)]));
   const depths = new Map(story.nodes.map(node => [node.id, 0]));
   const outgoing = new Map(story.nodes.map(node => [node.id, []]));
-  for (const link of links(story)) {
+  const edges = links(story);
+  for (const link of edges) {
     if (outgoing.has(link.to)) outgoing.get(link.from).push(link.to);
   }
   // Bruk lengste vei fremover, så sideveier møtes under alle forgjengerne.
@@ -328,35 +361,91 @@ export function layoutGraph(story, saved = {}, dimensions = {}) {
   for (const id of order.reverse()) {
     for (const next of forward.get(id)) depths.set(next, Math.max(depths.get(next), depths.get(id) + 1));
   }
-  const rowWidths = new Map(), rowHeights = new Map(), rowTops = new Map();
-  for (const node of story.nodes) {
-    const depth = depths.get(node.id), size = sizes[node.id];
-    rowWidths.set(depth, (rowWidths.get(depth) ?? -74) + size.width + 74);
-    rowHeights.set(depth, Math.max(rowHeights.get(depth) ?? 0, size.height));
+  const rowWidths = new Map();
+  const layers = orderLayers(story.nodes.map(node => node.id), depths, edges, true);
+  const sizeOf = node => node.id === null ? { width: 32, height: 0 } : sizes[node.id];
+  for (const [depth, row] of layers) {
+    rowWidths.set(depth, row.reduce((sum, node) => sum + sizeOf(node).width + 74, -74));
   }
-  let top = 45;
-  for (const depth of [...rowHeights.keys()].sort((a, b) => a - b)) { rowTops.set(depth, top); top += rowHeights.get(depth) + 112; }
   const width = Math.max(216, ...rowWidths.values());
-  const rows = new Map();
-  const occupied = Object.entries(positions).filter(([id]) => sizes[id]).map(([id, point]) => ({ ...point, ...sizes[id] }));
-  for (const node of story.nodes) {
-    const depth = depths.get(node.id);
-    const column = rows.get(depth) ?? 0, size = sizes[node.id];
-    if (!Object.hasOwn(positions, node.id)) {
-      const point = snapPosition({ x: 45 + (width - rowWidths.get(depth)) / 2 + column, y: rowTops.get(depth) });
-      // Nye blokker skal ikke dekke blokker brukeren allerede har plassert.
-      while (occupied.some(other => point.x < other.x + other.width + 30 && point.x + size.width + 30 > other.x && point.y < other.y + other.height + 30 && point.y + size.height + 30 > other.y)) point.x += Math.ceil((size.width + 74) / GRID_SIZE) * GRID_SIZE;
-      positions[node.id] = point; occupied.push({ ...point, ...size });
-    }
-    rows.set(depth, column + size.width + 74);
+  for (const [depth, row] of layers) {
+    let column = 0;
+    for (const node of row) { node.size = sizeOf(node); node.center = (width - rowWidths.get(depth)) / 2 + column + node.size.width / 2; column += node.size.width + 74; }
   }
-  return positions;
+  // Align chains and shared continuations, then compact each ordered row without
+  // losing the corridors reserved for links that pass through it.
+  for (let pass = 0; pass < alignmentPasses; pass++) for (const down of [true, false]) {
+    for (const row of down ? layers.values() : [...layers.values()].reverse()) {
+      const wanted = row.map(node => {
+        const neighbours = (down ? node.incoming : node.outgoing).map(edge => down
+          ? edge.from.center + edge.offset * edge.from.size.width : edge.to.center - edge.offset * node.size.width);
+        return neighbours.length ? neighbours.reduce((sum, value) => sum + value, 0) / neighbours.length : node.center;
+      });
+      const packed = [...wanted];
+      for (let i = 1; i < row.length; i++) packed[i] = Math.max(packed[i], packed[i - 1] + (row[i - 1].size.width + row[i].size.width) / 2 + (row[i - 1].id === null || row[i].id === null ? 44 : 64));
+      const shift = wanted.reduce((sum, value, i) => sum + value - packed[i], 0) / row.length;
+      row.forEach((node, i) => { node.center = packed[i] + shift; });
+    }
+  }
+  const left = Math.min(...[...layers.values()].flatMap(row => row.map(node => node.center - node.size.width / 2)));
+  const automatic = !Object.keys(positions).length;
+  const incoming = new Map(story.nodes.map(node => [node.id, []]));
+  for (const edge of edges) if (incoming.has(edge.to) && depths.get(edge.from) < depths.get(edge.to)) incoming.get(edge.to).push(edge);
+  function gap(edge) {
+    const textHeight = labelSize(wrapLabel(`${edge.port} · ${edge.label}`)).height;
+    const single = outgoing.get(edge.from).length === 1 && incoming.get(edge.to).length === 1;
+    return textHeight + (single ? 36 : outgoing.get(edge.from).length > 1 ? 84 : 64);
+  }
+  const occupied = Object.entries(positions).filter(([id]) => sizes[id]).map(([id, point]) => ({ ...point, ...sizes[id] }));
+  for (const row of layers.values()) {
+    for (const node of row) {
+      const { id, size } = node;
+      if (id !== null && !Object.hasOwn(positions, id)) {
+        const parents = incoming.get(id);
+        const top = Math.max(45, ...parents.map(edge => positions[edge.from].y + sizes[edge.from].height + gap(edge)));
+        const point = snapPosition({ x: 45 + node.center - size.width / 2 - left, y: top });
+        if (parents.length && point.y < top) point.y += GRID_SIZE;
+        // Nye blokker skal ikke dekke blokker brukeren allerede har plassert.
+        let collision;
+        while ((collision = occupied.find(other => point.x < other.x + other.width + 30 && point.x + size.width + 30 > other.x && point.y < other.y + other.height + 30 && point.y + size.height + 30 > other.y))) {
+          if (automatic) point.y = Math.ceil((collision.y + collision.height + 30) / GRID_SIZE) * GRID_SIZE;
+          else point.x += Math.ceil((size.width + 74) / GRID_SIZE) * GRID_SIZE;
+        }
+        positions[id] = point; occupied.push({ ...point, ...size });
+      }
+    }
+  }
+  const corridors = {};
+  for (const row of layers.values()) {
+    const actual = row.filter(node => node.id !== null);
+    const top = Math.min(...actual.map(node => positions[node.id].y)), bottom = Math.max(...actual.map(node => positions[node.id].y + node.size.height));
+    for (const node of row.filter(node => node.id === null)) {
+      const { from, to, index } = node.link, key = `${from}/${index}`;
+      const low = positions[from].y + sizes[from].height + 40, high = positions[to].y - 40;
+      if (high < low) continue;
+      const x = snapPosition({ x: 45 + node.center - node.size.width / 2 - left, y: 0 }).x + node.size.width / 2;
+      for (const y of [Math.max(low, Math.min(high, top - 34)), Math.max(low, Math.min(high, bottom + 34))]) {
+        if (Object.entries(positions).some(([id, point]) => sizes[id] && point.x - 24 < x && x < point.x + sizes[id].width + 24 && point.y - 24 < y && y < point.y + sizes[id].height + 24)) continue;
+        (corridors[key] ??= []).push({ x, y });
+      }
+    }
+  }
+  for (const [key, points] of Object.entries(corridors)) {
+    const ordered = [];
+    for (const point of points.sort((a, b) => a.y - b.y)) {
+      const previous = ordered.at(-1);
+      if (previous && (point.y === previous.y && point.x === previous.x || point.x !== previous.x && point.y - previous.y < 36)) continue;
+      ordered.push(point);
+    }
+    corridors[key] = ordered;
+  }
+  return { positions, corridors };
 }
 
-export function startPreview(story, { nodeId = story.start, initialState = story.initialState } = {}) {
+export function startPreview(story, { nodeId = story.start, initialState = story.initialState, seed } = {}) {
   const preview = structuredClone(story);
   preview.start = nodeId;
   if (nodeId !== story.start) preview.nodes = preview.nodes.filter(node => node.type !== "start" || node.id === nodeId);
   preview.initialState = structuredClone(initialState);
-  return createGame(preview);
+  return createGame(preview, { seed });
 }

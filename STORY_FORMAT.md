@@ -2,7 +2,7 @@
 
 Dette er første implementerte format, prøvd ut med [demo.json](public/story/demo.json). Historien har to fiktive temafester, ett sperret valg, ett forsøk med to utfall og to sluttblokker. Temaer, terskler, stats og poeng er eksempelinnhold som kan endres.
 
-Motoren ligger i [engine.js](public/js/engine.js), og det formelle JSON-schemaet ligger i [story.schema.json](schemas/story.schema.json). `start`, `input`, `scene`, `check` og `end` er implementert. Tilfeldighet, inventory, achievements og tekstkommandoer kommer senere. Eldre historier uten variabler og egen startblokk støttes fortsatt.
+Motoren ligger i [engine.js](public/js/engine.js), og det formelle JSON-schemaet ligger i [story.schema.json](schemas/story.schema.json). `start`, `input`, `scene`, `check`, `random` og `end` er implementert. Inventory, achievements og tekstkommandoer kommer senere. Eldre historier uten variabler, tilfeldighet og egen startblokk støttes fortsatt.
 
 ## Historiedokumentet
 
@@ -50,7 +50,7 @@ Spilltilstanden har `variables`. Testoppsettet kan gi `initialState.variables` m
 
 En hendelse har `id`, `type`, `title`, `text` og en ikke-tom liste `choices`. `time`, `showTime` og `location` er valgfrie.
 
-Et valg har `id`, `text` og `next`. Det kan også ha `hint`, `availableIf`, `unavailable` og `effects`. Et enkelt valg med teksten «Fortsett» gir en vanlig teksthendelse uten en forgrening.
+Et valg har `id`, `text` og `next`. Det kan også ha `hint`, `showProbability`, `availableIf`, `unavailable` og `effects`. Et enkelt valg med teksten «Fortsett» gir en vanlig teksthendelse uten en forgrening. Når `showProbability: true`, må valget lede direkte til en `random`-blokk. Motoren henter prosentverdien fra den blokken og lager et hint som «30 % sannsynlighet for suksess». Uten `hint` og `showProbability` gis ingen informasjon om risiko eller trekning.
 
 Når bare ett valg er synlig for spilleren, viser grensesnittet «Enter» i stedet for nummeret. Tom kommandolinje og Enter velger dette valget; klikk fungerer også. Motorens valg-ID og revisjonskontroll brukes som før. Skjulte valg teller ikke med, mens synlige sperrede valg fortsatt vises.
 
@@ -74,6 +74,22 @@ Felles `effects` på selve betingelsesblokken er kostnader eller konsekvenser so
 I demoen vurderes dermed energikravet før energikostnaden trekkes. Kostnaden for snarveiforsøket ligger på betingelsesblokken, mens det opprinnelige valget bare leder dit. Eventuelle effekter på et tidligere valg er allerede gjennomført ved inngangen til blokken.
 
 Resultattekst ligger i den etterfølgende hendelsen. Det gjør både vellykkede og mislykkede forsøk til synlige deler av historien som kan kobles videre til samme temafest.
+
+### Tilfeldighet: `random`
+
+En automatisk blokk med `id`, `type`, intern `title`, `probability` (suksessprosent fra 0 til 100), `success` og `failure`. Begge utfallene har `next` og valgfrie `effects`. Blokken kan ha felles `effects`, som gjennomføres før utfallets effekter. Den har ingen spillertekst eller egen skjerm; motoren trekker og går direkte til neste synlige hendelse.
+
+```json
+{
+  "id": "attempt", "type": "random", "title": "Et forsøk",
+  "probability": 30,
+  "effects": { "stats": { "energy": -5 } },
+  "success": { "next": "success_scene", "effects": { "score": 10 } },
+  "failure": { "next": "failure_scene" }
+}
+```
+
+Et vanlig valg kan lede hit, mens et risikofritt alternativ leder utenom. Hint og prosentvisning er frivillig på hvert valg. Grafen og valideringen følger begge utfallene, også ved 0 og 100 prosent. Prosenten gjelder per passering; en løkke gir et nytt trekk, uten garanti for en bestemt fordeling over få forsøk. Hver passering bruker ett trekk, også ved 0 og 100 prosent. Automatiske løkker omfattes av samme grense som betingelsesblokker.
 
 ### Slutt: `end`
 
@@ -134,11 +150,16 @@ Motoren oppretter en egen spilltilstand fra historien. Rett før første valg i 
   "stats": { "energy": 55, "dignity": 50 },
   "score": 0,
   "flags": { "helped_friend": false },
+  "seed": 123,
+  "randomState": 123,
+  "randomDraws": 0,
   "history": []
 }
 ```
 
-`history` registrerer spillerens godkjente valg med `nodeId` og `choiceId`. Automatiske utfall kan beregnes på nytt fra startverdiene og valghistorikken. Reglene er deterministiske; seed og tilfeldig tilstand blir først nødvendig når tilfeldighet legges til.
+`history` registrerer spillerens godkjente valg med `nodeId` og `choiceId`. Samme historieversjon, startverdier, seed og handlinger gir samme utfall. `seed` er et heltall fra 0 til 4294967295, generert i nettleseren ved ny runde dersom det ikke oppgis. `randomState` og `randomDraws` holder generatorens posisjon; de endres bare ved godkjente passeringer av tilfeldighetsblokker. Avviste handlinger ruller tilbake også trekningen. Visninger og dobbeltklikk bruker ikke nye trekk. Lagring/gjenopptak av spill er fortsatt ikke implementert.
+
+Generatoren er fast definert i `random.js`: neste tilstand er `(1664525 × tilstand + 1013904223) mod 2^32`, beregnet med 32-bits heltall. Trekningen er neste tilstand delt på `2^32`; suksess krever verdi mindre enn `probability / 100`. Dette gir en enkel sekvens som også kan gjenskapes av en senere servervalidator. Spilleren ser seed og «Kopier seed» bare på sluttskjermen. Testoppsettet har et valgfritt seedfelt.
 
 Etter en overgang kjører motoren eventuelle automatiske blokker fram til en hendelse eller sluttblokk. Betingelsesblokkenes interne titler og tallgrenser utelates fra spillerens visning. Flere enn 100 automatiske overganger i én handling avbrytes for å stoppe utilsiktede løkker. En overgang som sender klokken bakover eller ender i en hendelse uten tilgjengelige valg, avvises også. Ved feil under en handling beholdes hele den forrige tilstanden, inkludert poeng og valghistorikk.
 
@@ -161,13 +182,13 @@ game.choose({
 });
 ```
 
-- `createGame(story)` validerer historien og oppretter en isolert spillrunde. Feil i historien gir en `GameError` med `code: "invalid-story"` og en liste `errors`.
+- `createGame(story, { seed } = {})` validerer historien og oppretter en isolert spillrunde. Seed er valgfri; uten verdi får runden en ny seed. Feil i historien gir en `GameError` med `code: "invalid-story"` og en liste `errors`.
 - `getView()` gir dagens tekst, tidspunkt, sted, poeng, stats og synlige valg. Valgene har `id`, `number`, `text`, `hint`, `enabled` og `disabledReason`. Nummereringen gjelder de synlige valgene; nedtonede valg har nummer, skjulte valg har det ikke.
 - `choose({ nodeId, revision, choiceId })` gjennomfører et tilgjengelig valg og returnerer en kopi av den nye tilstanden. `nodeId` og `revision` kommer fra visningen som viste valget. Revisjonen er antall gjennomførte spillervalg og hindrer at et gammelt klikk gjennomføres på nytt, også når historien returnerer til samme hendelse.
 - `submit({ nodeId, revision, values })` sender svar i en start-/inndatablokk, der `values` er et kart fra variabel-ID til svar. `getView().fields` gir spørsmål, felttype og eventuell tidligere verdi. Historikken lagrer slike handlinger som `{ nodeId, values }`; revisjonen teller også godkjente innsendinger.
 - `getState()` gir en kopi av spilltilstanden og gjør ingen endringer. Kalleren kan serialisere den, men lagring er ikke implementert. Motoren tar også kopi av historien ved oppstart, slik at endringer i originaldataene eller returnerte kopier ikke endrer en pågående runde.
 
-Ved en sluttblokk har visningen `type: "end"`, `endingId` og en tom valgliste. Ny runde opprettes ved et nytt kall til `createGame(story)`. Inntasting av nummer og tekst er grensesnittets ansvar; grensesnittet skal oversette til en valg-ID, mens motoren alltid kontrollerer kravene på nytt.
+Ved en sluttblokk har visningen `type: "end"`, `endingId`, `seed` og en tom valgliste. `getView().seed` er `null` underveis. Ny runde opprettes ved et nytt kall til `createGame(story)`. Inntasting av nummer og tekst er grensesnittets ansvar; grensesnittet skal oversette til en valg-ID, mens motoren alltid kontrollerer kravene på nytt.
 
 Terminalprototypen i [main.js](public/js/main.js) bruker dette API-et. Den støtter klikk og nummer etterfulgt av Enter. Tekstkommandoer og ja/nei-svar er ikke implementert ennå.
 

@@ -116,6 +116,9 @@
           },
           {
             "$ref": "#/$defs/input"
+          },
+          {
+            "$ref": "#/$defs/random"
           }
         ]
       }
@@ -277,6 +280,9 @@
         "hint": {
           "$ref": "#/$defs/text"
         },
+        "showProbability": {
+          "type": "boolean"
+        },
         "effects": {
           "$ref": "#/$defs/effects"
         },
@@ -416,6 +422,20 @@
         "fallback": {
           "$ref": "#/$defs/outcome"
         }
+      }
+    },
+    "random": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "title", "probability", "success", "failure"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": { "const": "random" },
+        "title": { "$ref": "#/$defs/text" },
+        "probability": { "type": "number", "minimum": 0, "maximum": 100 },
+        "success": { "$ref": "#/$defs/outcome" },
+        "failure": { "$ref": "#/$defs/outcome" },
+        "effects": { "$ref": "#/$defs/effects" }
       }
     },
     "end": {

@@ -4,6 +4,14 @@ import { newStory } from "../public/editor/model.js";
 
 export const demo = JSON.parse(readFileSync(new URL("../public/story/demo.json", import.meta.url), "utf8"));
 export const copyDemo = () => structuredClone(demo);
+export function randomStory() {
+  const story = copyDemo(); story.start = "departure";
+  const index = story.nodes.findIndex(node => node.id === "shortcut_check");
+  story.nodes[index] = { id: "shortcut_check", type: "random", title: "Tilfeldig snarvei", probability: 30,
+    success: { next: "shortcut_success" }, failure: { next: "shortcut_failure" } };
+  delete story.nodes.find(node => node.id === "departure").choices[0].hint;
+  return story;
+}
 export function inputStory() {
   const story = newStory();
   story.variables = { name: { label: "Navn", type: "text" }, age: { label: "Alder", type: "number" } };
@@ -17,8 +25,8 @@ export function choose(game, choiceId) {
   return game.choose({ nodeId, revision, choiceId });
 }
 
-export function playHistory(story, history) {
-  const game = createGame(story);
+export function playHistory(story, history, seed) {
+  const game = createGame(story, { seed });
   for (const action of history) {
     const { revision } = game.getView();
     if (action.values) game.submit({ ...action, revision }); else game.choose({ ...action, revision });

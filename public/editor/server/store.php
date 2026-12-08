@@ -117,10 +117,19 @@ function editorProject(mixed $project): void {
     }
     $seen = [];
     foreach ($story->nodes as $node) {
-        if (!$node instanceof stdClass || !is_string($node->id ?? null) || !preg_match('/^[a-z][a-z0-9_]*$/D', $node->id) || strlen($node->id) > 180 || isset($seen[$node->id]) || !is_string($node->title ?? null) || !in_array($node->type ?? null, ['scene', 'check', 'end', 'start', 'input'], true)) throw new EditorRequestError('Blokk-ID-er må være unike og bruke små engelske bokstaver, tall og understrek.');
+        if (!$node instanceof stdClass || !is_string($node->id ?? null) || !preg_match('/^[a-z][a-z0-9_]*$/D', $node->id) || strlen($node->id) > 180 || isset($seen[$node->id]) || !is_string($node->title ?? null) || !in_array($node->type ?? null, ['scene', 'check', 'random', 'end', 'start', 'input'], true)) throw new EditorRequestError('Blokk-ID-er må være unike og bruke små engelske bokstaver, tall og understrek.');
         $seen[$node->id] = true;
         $input = in_array($node->type, ['start', 'input'], true);
-        editorKeys($node, $node->type === 'check' ? ['id', 'type', 'title', 'effects', 'cases', 'fallback'] : array_merge(['id', 'type', 'title', 'text', 'time', 'showTime', 'location'], $input ? ['fields', 'next', 'effects'] : ($node->type === 'scene' ? ['choices'] : [])));
+        editorKeys($node, $node->type === 'random' ? ['id', 'type', 'title', 'effects', 'probability', 'success', 'failure'] : ($node->type === 'check' ? ['id', 'type', 'title', 'effects', 'cases', 'fallback'] : array_merge(['id', 'type', 'title', 'text', 'time', 'showTime', 'location'], $input ? ['fields', 'next', 'effects'] : ($node->type === 'scene' ? ['choices'] : []))));
+        if ($node->type === 'random') {
+            if (!editorNumber($node->probability ?? null)) throw new EditorRequestError('Sannsynligheten må være et tall.');
+            foreach (['success', 'failure'] as $key) {
+                $outcome = $node->$key ?? null;
+                if (!$outcome instanceof stdClass || !is_string($outcome->next ?? null)) throw new EditorRequestError('Et tilfeldig utfall mangler neste-blokk-feltet.');
+                editorKeys($outcome, ['next', 'effects']);
+                if (property_exists($outcome, 'effects')) editorEffects($outcome->effects);
+            }
+        }
         if ($input) {
             if (!is_array($node->fields ?? null) || !is_string($node->next ?? null)) throw new EditorRequestError('En inndatablokk mangler feltliste eller neste blokk.');
             foreach ($node->fields as $field) {
@@ -131,12 +140,13 @@ function editorProject(mixed $project): void {
         foreach (['time', 'location'] as $field) if (property_exists($node, $field) && !is_string($node->$field)) throw new EditorRequestError('Tid og sted må være tekstfelt.');
         if (property_exists($node, 'showTime') && !is_bool($node->showTime)) throw new EditorRequestError('Vis klokkeslett må være ja eller nei.');
         if (property_exists($node, 'effects')) editorEffects($node->effects);
-        if ($node->type !== 'check' && !is_string($node->text ?? null)) throw new EditorRequestError('En hendelse mangler tekstfelt.');
+        if (!in_array($node->type, ['check', 'random'], true) && !is_string($node->text ?? null)) throw new EditorRequestError('En hendelse mangler tekstfelt.');
         if ($node->type === 'scene' && !is_array($node->choices ?? null)) throw new EditorRequestError('En hendelse mangler valglisten.');
         if ($node->type === 'check' && (!is_array($node->cases ?? null) || !($node->fallback ?? null) instanceof stdClass)) throw new EditorRequestError('En betingelse mangler utfall eller Ellers.');
         foreach ($node->choices ?? $node->cases ?? [] as $item) {
             if (!$item instanceof stdClass || !is_string($item->id ?? null) || !is_string($item->next ?? null) || ($node->type === 'scene' && !is_string($item->text ?? null))) throw new EditorRequestError('Et valg eller utfall har feil struktur.');
-            editorKeys($item, $node->type === 'scene' ? ['id', 'text', 'next', 'hint', 'effects', 'availableIf', 'unavailable'] : ['id', 'when', 'next', 'effects']);
+            editorKeys($item, $node->type === 'scene' ? ['id', 'text', 'next', 'hint', 'showProbability', 'effects', 'availableIf', 'unavailable'] : ['id', 'when', 'next', 'effects']);
+            if (property_exists($item, 'showProbability') && !is_bool($item->showProbability)) throw new EditorRequestError('Vis sannsynlighet må være ja eller nei.');
             if (property_exists($item, 'effects')) editorEffects($item->effects);
             if ($node->type === 'check') editorCondition($item->when ?? null);
             if (property_exists($item, 'hint') && !is_string($item->hint)) throw new EditorRequestError('Risikohint må være tekst.');

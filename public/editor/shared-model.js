@@ -63,7 +63,7 @@ export function createSharedEditor(state, user) {
     add(type) { return edit(() => base.add(type)); },
     addStart() { return edit(() => base.addStart()); },
     convert(id, type) { return edit(() => base.convert(id, type)); },
-    addAfterChoice(id, index) { return edit(() => base.addAfterChoice(id, index)); },
+    addAfterChoice(id, index, type) { return edit(() => base.addAfterChoice(id, index, type)); },
     duplicate(id) { return edit(() => base.duplicate(id)); },
     remove(id) { return edit(() => base.remove(id)); },
     connect(id, index, target) { return edit(() => base.connect(id, index, target)); },

@@ -1,5 +1,7 @@
 import { validateStory } from "./validation.js";
 import { inputValues, interpolate, isInput } from "./variables.js";
+import { formatNumber } from "./numbers.js";
+import { createSeed, drawRandom } from "./random.js";
 
 const MAX_AUTOMATIC_STEPS = 100;
 
@@ -26,7 +28,7 @@ function meets(condition, state) {
 }
 
 /** Motor uten DOM, nettverk eller lagring. Alle endringer fullføres før intern tilstand erstattes. */
-export function createGame(input) {
+export function createGame(input, { seed } = {}) {
   const validation = validateStory(input);
   if (!validation.valid) {
     const error = new GameError("invalid-story", "Historien inneholder feil og kan ikke startes.");
@@ -35,6 +37,7 @@ export function createGame(input) {
   }
   const story = structuredClone(input);
   const nodes = new Map(story.nodes.map(node => [node.id, node]));
+  seed = createSeed(seed);
 
   function apply(state, effects) {
     if (!effects) return;
@@ -53,11 +56,13 @@ export function createGame(input) {
     let steps = 0;
     while (true) {
       const node = nodes.get(id);
-      if (node.type === "check") {
+      if (node.type === "check" || node.type === "random") {
         if (++steps > MAX_AUTOMATIC_STEPS) {
           throw new GameError("automatic-loop", "For mange automatiske overganger. Historien kan ha en uendelig løkke.");
         }
-        const outcome = node.cases.find(item => meets(item.when, state)) ?? node.fallback;
+        const outcome = node.type === "random"
+          ? (drawRandom(state) < node.probability / 100 ? node.success : node.failure)
+          : node.cases.find(item => meets(item.when, state)) ?? node.fallback;
         apply(state, node.effects);
         apply(state, outcome.effects);
         id = outcome.next;
@@ -86,6 +91,7 @@ export function createGame(input) {
     location: null,
     ...structuredClone(story.initialState),
     variables: structuredClone(story.initialState.variables ?? {}),
+    seed, randomState: seed, randomDraws: 0,
     history: [],
   }, story.start);
 
@@ -99,11 +105,14 @@ export function createGame(input) {
     for (const choice of node.choices ?? []) {
       const enabled = meets(choice.availableIf, state);
       if (!enabled && choice.unavailable.mode === "hide") continue;
+      const target = nodes.get(choice.next);
+      const hint = [choice.hint ? interpolate(choice.hint, state.variables) : null,
+        choice.showProbability && target.type === "random" ? `${formatNumber(target.probability)} % sannsynlighet for suksess` : null].filter(Boolean).join(" · ");
       choices.push({
         id: choice.id,
         number: choices.length + 1,
         text: interpolate(choice.text, state.variables),
-        hint: choice.hint ? interpolate(choice.hint, state.variables) : null,
+        hint: hint || null,
         enabled,
         disabledReason: enabled ? null : interpolate(choice.unavailable.reason, state.variables),
       });
@@ -121,6 +130,7 @@ export function createGame(input) {
       choices,
       fields: (node.fields ?? []).map(field => ({ ...field, ...story.variables[field.variable], prompt: interpolate(field.prompt, state.variables), value: state.variables[field.variable] ?? "" })),
       endingId: state.status === "ended" ? node.id : null,
+      seed: state.status === "ended" ? state.seed : null,
     };
   }
 

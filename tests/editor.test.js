@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyDemo, demo, loopStory } from "./helpers.js";
+import { copyDemo, demo, loopStory, randomStory } from "./helpers.js";
 import { validateStory } from "../public/js/validation.js";
 import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, GRID_SIZE, layoutGraph, LAYOUT_VERSION, links, newStory, nodeDimensions, parseStory, readDraft, saveDraft, snapPosition, startPreview } from "../public/editor/model.js";
 
@@ -10,6 +10,27 @@ test("en ny historie er gyldig og kan spilles til avslutning uten demoens innhol
   game.submit({ nodeId: view.nodeId, revision: view.revision, values: {} });
   assert.equal(game.getView().type, "end");
   assert.deepEqual(data.stats, {});
+});
+
+test("tilfeldighetsblokker opprettes, kobles, kopieres, omdøpes og slettes med angre", () => {
+  const editor = createEditor(randomStory());
+  const id = editor.addAfterChoice("departure", 0, "random");
+  let data = editor.snapshot().story;
+  assert.equal(data.nodes.find(node => node.id === "departure").choices[0].next, id);
+  assert.equal(data.nodes.find(node => node.id === id).success.next, "shortcut_check");
+  editor.connect(id, 1, "end_home"); editor.rename("end_home", "go_home");
+  assert.equal(editor.snapshot().story.nodes.find(node => node.id === id).failure.next, "go_home");
+  editor.connect(id, 0, id); const copy = editor.duplicate(id);
+  assert.equal(editor.snapshot().story.nodes.find(node => node.id === copy).success.next, copy);
+  editor.remove("go_home");
+  assert.equal(editor.snapshot().story.nodes.find(node => node.id === id).failure.next, "");
+  editor.undo(); assert.equal(editor.snapshot().story.nodes.find(node => node.id === id).failure.next, "go_home");
+  const read = readDraft(exportProject(editor.snapshot())); assert.deepEqual(read.story, editor.snapshot().story);
+  data = randomStory(); const random = data.nodes.find(node => node.type === "random");
+  assert.deepEqual(links(data).filter(edge => edge.from === random.id).map(edge => edge.label), ["30 % · Lykkes", "70 % · Mislykkes"]);
+  assert.equal(startPreview(data, { seed: 0 }).getState().seed, 0);
+  random.probability = 130; random.success.next = "";
+  assert.deepEqual(readDraft(exportProject({ story: data, positions: {} })).story, data, "Uferdige prosentfelt og koblinger skal fortsatt kunne lagres");
 });
 
 test("lange titler og ID-er får større blokker og plass i automatisk oppsett", () => {
@@ -181,6 +202,44 @@ test("oppsettet går ovenfra og ned og samler sideveier under den lengste veien"
   assert.notEqual(positions.friend_helped.x, positions.break_taken.x);
   const loop = layoutGraph(loopStory());
   assert.ok(loop.done.y > loop.room.y);
+});
+
+function layoutStory(paths) {
+  const data = newStory(); data.start = "root";
+  data.nodes = Object.entries(paths).map(([id, targets]) => targets.length
+    ? { id, type: "scene", title: id, text: id, choices: targets.map((next, index) => ({ id: `choice_${index}`, text: next, next })) }
+    : { id, type: "end", title: id, text: id });
+  return data;
+}
+
+test("Ordne graf fjerner kryss ved å endre radrekkefølge og respekterer utgangenes rekkefølge", () => {
+  const data = layoutStory({ root: ["left", "right"], left: ["end_right"], right: ["end_left"], end_left: [], end_right: [] });
+  const before = structuredClone(data), positions = layoutGraph(data);
+  assert.ok(positions.left.x < positions.right.x, "Valg 1 skal ligge før valg 2 når dette gir færrest kryss");
+  assert.ok(positions.end_right.x < positions.end_left.x, "Den siste raden skal bytte rekkefølge for å fjerne krysset");
+  assert.equal(positions.left.x, positions.end_right.x);
+  assert.equal(positions.right.x, positions.end_left.x);
+  assert.deepEqual(layoutGraph(data), positions, "Samme historie gir samme oppsett");
+  assert.deepEqual(data, before, "Historien og valgrekkefølgen endres aldri");
+  const manual = { left: { x: -154, y: 88 }, end_left: { x: 1234, y: -66 } };
+  const preserved = layoutGraph(data, manual);
+  for (const [id, point] of Object.entries(manual)) assert.deepEqual(preserved[id], point);
+});
+
+test("piler som hopper over rader får plass ved siden av mellomliggende blokker", () => {
+  const data = layoutStory({ root: ["ending", "chain"], chain: ["middle"], middle: ["ending"], ending: [] });
+  const dimensions = { chain: { width: 600, height: 150 }, middle: { width: 350, height: 120 } };
+  const positions = layoutGraph(data, {}, dimensions);
+  const center = id => positions[id].x + (dimensions[id] ?? nodeDimensions(data.nodes.find(node => node.id === id))).width / 2;
+  assert.ok(center("chain") > center("root"), "Første utgang hopper over kjeden og skal få plass til venstre");
+  assert.ok(center("middle") > center("root"));
+  assert.equal(Object.keys(positions).length, data.nodes.length, "Hjelpepunkter skal aldri lagres som blokker");
+  assert.ok(positions.ending.y > positions.middle.y + dimensions.middle.height);
+  assert.ok(positions.middle.y - positions.chain.y - dimensions.chain.height < 88, "Enkle kjeder får kortere avstand enn forgreninger");
+  data.nodes[0].choices[0].text = "En lengre forklaring på valget som hopper over kjeden. ".repeat(4);
+  const expanded = layoutGraph(data, {}, dimensions);
+  assert.equal(expanded.chain.y, positions.chain.y, "En lang tekst på snarveien skal ikke skyve den parallelle kjeden ned");
+  assert.equal(expanded.middle.y, positions.middle.y);
 });
 
 test("en ny blokk dekker ikke en lagret plassering", () => {

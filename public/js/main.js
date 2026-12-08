@@ -2,6 +2,7 @@ import { createGame } from "./engine.js";
 import { formatNumber } from "./numbers.js";
 import { isInput } from "./variables.js";
 import { renderInputForm } from "./input-form.js";
+import { renderSeed } from "./seed-view.js";
 
 const transcript = document.getElementById("transcript");
 const choices = document.getElementById("choices");
@@ -54,6 +55,7 @@ function showScene(view) {
   copy.append(source, output);
   scene.append(copy);
   transcript.replaceChildren(scene);
+  renderSeed(scene, view.seed, "text-button");
   typing = { output, text: view.text };
   if (reducedMotion.matches) {
     finishTyping();

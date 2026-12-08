@@ -25,6 +25,18 @@ function delta(server, since) {
 function save(editor, server) { const changes = editor.changes(); const next = commit(server, changes); editor.receive(delta(next, editor.revision()), changes); return next; }
 const node = (editor, id) => editor.snapshot().story.nodes.find(item => item.id === id);
 
+test("tilfeldighet kan settes inn etter et valg i samarbeid og angres som én handling", () => {
+  let server = state(); const editor = createSharedEditor(server, "Albin");
+  const scene = editor.add("scene"); server = save(editor, server);
+  const random = editor.addAfterChoice(scene, 0, "random");
+  assert.equal(node(editor, random).type, "random");
+  assert.equal(node(editor, scene).choices[0].next, random);
+  server = save(editor, server);
+  const peter = createSharedEditor(server, "Peter"); assert.equal(node(peter, random).probability, 50);
+  editor.undo(); server = save(editor, server); peter.receive(server);
+  assert.equal(node(peter, random), undefined); assert.equal(node(peter, scene).choices[0].next, "ending");
+});
+
 test("to redaktører endrer ulike blokker, og eget Angre bevarer den andres tekst", () => {
   let server = state(); const albin = createSharedEditor(server, "Albin"), peter = createSharedEditor(server, "Peter");
   albin.change(story => { story.nodes[0].text = "Albin skrev dette"; }, "text");

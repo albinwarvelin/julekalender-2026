@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { copyDemo, demo } from "./helpers.js";
+import { copyDemo, demo, randomStory } from "./helpers.js";
 import { DRAFT_KEY, LAYOUT_VERSION } from "../public/editor/model.js";
 import { entities, projectFromEntities } from "../public/editor/shared-model.js";
 
@@ -167,7 +167,13 @@ test("kartet viser tittel og ID i én rad, tekstutdrag og hele tekstene på alle
   assert.ok(labels[0].children.length > 1);
   assert.ok(labels.some(label => label.textContent.includes("1 · Energi ≥ 40")));
   assert.ok(labels.some(label => label.textContent.includes("E · Ellers")));
-  assert.equal(world.querySelector("svg").children.filter(item => item.hasClass("link-label-anchor")).length, labels.length);
+  assert.equal(world.querySelector("svg").children.filter(item => item.hasClass("link-label-anchor") || item.hasClass("link-label-leader")).length, 0);
+  const masks = world.querySelector("svg").children.filter(item => item.hasClass("link-label-bg"));
+  assert.equal(masks.length, labels.filter(item => item.hasClass("link-label-inline")).length);
+  assert.ok(labels.some(item => item.hasClass("link-label-side")), "Korte forbindelser beholder hele linjen med teksten ved siden av");
+  const departures = world.querySelector("svg").children.filter(item => item.tagName === "path" && item.children[0]?.textContent === "Gjør deg klar til neste fest");
+  const ends = departures.map(item => item.attributes.d.match(/-?\d+(?:\.\d+)?/g).map(Number).at(-2));
+  assert.equal(new Set(ends).size, departures.length, "Piler til samme blokk får separate ankomster");
 });
 
 test("parametere starter kompakt, oppsummerer verdier og bevarer åpne rader ved angre", async t => {
@@ -196,13 +202,46 @@ test("parametere starter kompakt, oppsummerer verdier og bevarer åpne rader ved
   assert.ok(entries().every(item => item.open === false));
 });
 
+test("tilfeldighet redigeres, tegnes og testspilles med skjult trekning og seed på slutten", async t => {
+  const data = randomStory();
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  await ui.chooseNode("shortcut_check");
+  assert.equal(ui.get("node-form").all().some(item => item.tagName === "textarea"), false);
+  await ui.input(ui.get("node-form"), "Sannsynlighet for suksess (%)", "130"); await ui.flush();
+  assert.equal(ui.findField(ui.get("node-form"), "Sannsynlighet for suksess (%)").attributes["aria-invalid"], "true");
+  assert.match(ui.get("issues").textContent, /Sannsynlighet for suksess.*høyst 100/);
+  await ui.input(ui.get("node-form"), "Sannsynlighet for suksess (%)", "35");
+  await ui.flush();
+  assert.match(ui.get("node-form").textContent, /Mislykkes: 65 %/);
+  assert.match(ui.get("graph-world").textContent, /35 % · Lykkes/);
+  await ui.chooseNode("departure");
+  await ui.input(ui.get("node-form"), "Informasjon om risiko", "probability", "change");
+  assert.equal(ui.data().nodes.find(node => node.id === "departure").choices[0].showProbability, true);
+  await ui.get("play").click();
+  const setup = ui.get("play-setup"), screen = ui.get("play-screen");
+  await ui.input(setup, "Seed (valgfritt)", "1000");
+  await ui.findButton(setup, "Start test").click();
+  assert.match(screen.textContent, /35 % sannsynlighet for suksess/); assert.doesNotMatch(screen.textContent, /Seed:/);
+  await ui.findButton(screen, `[1] ${data.nodes.find(node => node.id === "departure").choices[0].text}`).click();
+  assert.match(screen.textContent, /Dagens første bom/); assert.doesNotMatch(screen.textContent, /Tilfeldig snarvei|Seed:/);
+  await ui.findButton(screen, "[Enter] Finn riktig dør").click();
+  await ui.findButton(screen, `[3] ${data.nodes.find(node => node.id === "disco_party").choices[2].text}`).click();
+  assert.match(screen.textContent, /Seed: 1000/);
+  await ui.get("close-play").click();
+  await ui.chooseNode("departure");
+  await ui.input(ui.get("node-form"), "Informasjon om risiko", "hint", "change");
+  await ui.input(ui.get("node-form"), "Risikohint (valgfritt)", "Kanskje det går bra");
+  await ui.input(ui.get("node-form"), "Informasjon om risiko", "none", "change");
+  const choice = ui.data().nodes.find(node => node.id === "departure").choices[0];
+  assert.equal(choice.hint, undefined); assert.equal(choice.showProbability, undefined);
+});
+
 test("målte blokkdimensjoner brukes av koblingspunkter, piler og sentrering", async t => {
   const ui = await load(t, { measureNodes: { expedition_party: { width: 700, height: 140 } } });
   const world = ui.get("graph-world"), positions = JSON.parse(ui.storage.get(DRAFT_KEY)).positions, origin = positions.expedition_party;
   const node = world.children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "expedition_party");
   assert.equal(node.children[0].children[0].textContent, demo.nodes[0].title);
-  const input = world.children.find(item => item.hasClass("connection-input") && item.dataset.nodeId === "expedition_party");
-  assert.equal(parseFloat(input.style.left), origin.x + 350 - 14);
+  assert.equal(world.children.some(item => item.hasClass("connection-input")), false);
   const output = world.children.find(item => item.hasClass("connection-output") && item.dataset.nodeId === "expedition_party" && item.dataset.index === "0");
   assert.equal(parseFloat(output.style.left), origin.x + 700 / 3 - 14);
   assert.equal(parseFloat(output.style.top), origin.y + 140 - 14);
@@ -213,7 +252,7 @@ test("målte blokkdimensjoner brukes av koblingspunkter, piler og sentrering", a
   assert.equal(transform[0], 300 - origin.x - 350); assert.equal(transform[1], 200 - origin.y - 70);
   const saved = ui.storage.get(DRAFT_KEY);
   ui.resizeGraphNode("expedition_party", 900, 180);
-  assert.equal(parseFloat(input.style.left), origin.x + 450 - 14);
+  assert.equal(parseFloat(output.style.left), origin.x + 900 / 3 - 14);
   assert.equal(parseFloat(output.style.top), origin.y + 180 - 14);
   assert.equal(ui.storage.get(DRAFT_KEY), saved);
 });
@@ -456,7 +495,7 @@ test("piler går fra bunnen til toppen og fordeler forgreninger på egne utgange
   const first = paths[0].attributes.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
   const second = paths[1].attributes.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
   assert.equal(first[1], positions.expedition_party.y + 122);
-  assert.equal(first.at(-1), positions.friend_helped.y - 14);
+  assert.equal(first.at(-1), positions.friend_helped.y);
   assert.ok(first.at(-1) > first[1]);
   assert.notEqual(first[0], second[0]);
 });
@@ -639,10 +678,12 @@ test("betingelsesblokken har egne punkter for utfall og ellers, også uten et ek
   const outputs = () => world.children.filter(item => item.hasClass("connection-output") && item.dataset.nodeId === "shortcut_check");
   assert.deepEqual(outputs().map(item => item.textContent), ["1", "E"]);
   await outputs()[0].click();
-  await world.children.find(item => item.hasClass("connection-input") && item.dataset.nodeId === "end_complete").click();
+  assert.equal(world.dataset.connecting, "true");
+  await world.children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "end_complete").click();
+  assert.equal(world.dataset.connecting, "false");
   assert.deepEqual(ui.data().nodes[4].cases[0], { ...data.nodes[4].cases[0], next: "end_complete" });
   await outputs()[1].click();
-  await world.children.find(item => item.hasClass("connection-input") && item.dataset.nodeId === "end_home").click();
+  await world.children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "end_home").click();
   assert.deepEqual(ui.data().nodes[4].fallback, { ...data.nodes[4].fallback, next: "end_home" });
 });
 

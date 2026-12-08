@@ -16,7 +16,7 @@ test("tekst- og tallspørsmål må besvares; feil er atomiske og svar kan gjensk
   assert.match(game.getView().text, /Hei <b>Albin<\/b>, du er 20,13 år/);
   assert.match(game.getView().text, /@navn er et eksempel/);
   assert.equal(game.getState().variables.age, 20.125);
-  const replay = createGame(story); replay.submit({ nodeId: "start", revision: 0, values: game.getState().history[0].values });
+  const replay = createGame(story, { seed: game.getState().seed }); replay.submit({ nodeId: "start", revision: 0, values: game.getState().history[0].values });
   assert.deepEqual(replay.getState(), game.getState());
   assert.throws(() => game.submit({ ...action, values: { name: "Gammelt", age: "1" } }), { code: "stale-input" });
 });

@@ -201,7 +201,7 @@ Temafestene følger en fast hovedrekkefølge, med sideveier som kan møtes igjen
 
 ### Tilfeldige utfall
 
-Et valg kan føre til forskjellige hendelser med ulik sannsynlighet. Tilfeldigheten bør være seed-basert slik at et gjennomført spill kan reproduseres.
+Implementert som en automatisk `random`-blokk med suksessprosent og to utfall, «Lykkes» og «Mislykkes». Et vanlig valg leder til trekningen; et risikofritt alternativ leder utenom. Trekningen har ingen egen spillerskjerm. Forfatteren velger om valget viser et eget hint, automatisk prosent eller ingen informasjon. Hver runde får en seed som bare vises ved avslutning. Samme historieversjon, startverdier, seed og handlinger gir samme resultat; testoppsettet har et valgfritt seedfelt. Se [STORY_FORMAT.md](STORY_FORMAT.md).
 
 ### Inventory
 

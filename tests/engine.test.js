@@ -4,10 +4,10 @@ import { createGame } from "../public/js/engine.js";
 import { demo, copyDemo, choose, playHistory, reachDisco, loopStory } from "./helpers.js";
 
 test("starttilstanden bruker historiedata og første hendelses tid og sted", () => {
-  const game = createGame(demo);
+  const game = createGame(demo, { seed: 123 });
   assert.deepEqual(game.getState(), {
     storyId: "odag_demo", storyVersion: 1, nodeId: "expedition_party", status: "playing",
-    time: "10:00", location: "Første leilighet på Moholt", ...demo.initialState, variables: {}, history: [],
+    time: "10:00", location: "Første leilighet på Moholt", ...demo.initialState, variables: {}, seed: 123, randomState: 123, randomDraws: 0, history: [],
   });
   assert.deepEqual(game.getView().stats.map(item => [item.id, item.value]), [["energy", 55], ["dignity", 50]]);
 });
@@ -164,7 +164,7 @@ test("alle ti demoveier avsluttes og kan gjenskapes fra valghistorikken", () => 
     const view = game.getView(); seen.add(view.nodeId);
     if (view.type === "end") {
       endings.push(view.endingId);
-      assert.deepEqual(playHistory(demo, game.getState().history).getState(), game.getState());
+      assert.deepEqual(playHistory(demo, game.getState().history, game.getState().seed).getState(), game.getState());
       return;
     }
     for (const choice of view.choices.filter(choice => choice.enabled)) {

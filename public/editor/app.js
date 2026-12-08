@@ -7,9 +7,10 @@ import { createCollaboration } from "./collaboration.js";
 import { USERS } from "./shared-model.js";
 import { isInput } from "../js/variables.js";
 import { renderInputForm } from "../js/input-form.js";
+import { renderSeed } from "../js/seed-view.js";
 
 const $ = id => document.getElementById(id);
-const types = { scene: "Hendelse", check: "Betingelse", end: "Slutt", start: "Start", input: "Inndata" };
+const types = { scene: "Hendelse", check: "Betingelse", random: "Tilfeldighet", end: "Slutt", start: "Start", input: "Inndata" };
 const choiceSummaries = new Map(), openChoices = new Set();
 let editor;
 let selected;
@@ -335,7 +336,7 @@ function renderNode() {
   field(form, "Blokk-ID", node.id, value => {
     editor.rename(selected, value.trim()); selected = value.trim(); changed();
   }, { commit: true, tip: "ID-er bruker små engelske bokstaver (a–z), tall og understrek (_), og starter med en bokstav. Koblingene oppdateres automatisk når du endrer blokk-ID." });
-  if (node.type !== "check") {
+  if (!["check", "random"].includes(node.type)) {
     field(form, "Hendelsestekst", node.text, value => editNode(current => { current.text = value; }, "text"), { area: true });
     const row = el("div", "", "field-row"); row.dataset.path = form.dataset.path; form.append(row);
     field(row, "Klokkeslett", node.time ?? "", value => editNode(current => {
@@ -350,6 +351,24 @@ function renderNode() {
     help(form, "Tom tid eller sted beholder verdien fra forrige hendelse. Skjul klokkeslett hvis tiden er irrelevant her; tidslinjen fortsetter uendret i neste hendelse.");
   }
   if (node.type === "end") { help(form, "Her avsluttes runden. En sluttblokk har ingen videre kobling."); return; }
+  if (node.type === "random") {
+    help(form, "Trekningen skjer automatisk og er skjult for spilleren. Resultatteksten skriver du i de neste hendelsene.");
+    const failure = el("p", "", "help");
+    const chance = field(form, "Sannsynlighet for suksess (%)", node.probability, value => {
+      editNode(current => { current.probability = value; }, "probability");
+      failure.textContent = `Mislykkes: ${formatNumber(100 - value)} %`;
+    }, { type: "number", path: `${form.dataset.path}/probability` });
+    chance.min = "0"; chance.max = "100";
+    failure.textContent = `Mislykkes: ${formatNumber(100 - node.probability)} %`; form.append(failure);
+    const shared = el("details"); shared.append(el("summary", "Felles effekter · kostnad for forsøket")); form.append(shared);
+    effectsEditor(shared, node, current => current, "shared");
+    for (const [key, label] of [["success", "Lykkes"], ["failure", "Mislykkes"]]) {
+      const box = group(form, label); box.dataset.path = `${form.dataset.path}/${key}`;
+      field(box, "Neste blokk", node[key].next, value => editNode(current => { current[key].next = value; }, `${key}/next`), { options: nodeOptions() });
+      effectsEditor(box, node[key], current => current[key], key);
+    }
+    return;
+  }
   if (isInput(node)) {
     help(form, "Spørsmålene vises etter hendelsesteksten. Spilleren må svare på alle før Fortsett. Bruk @variabel i tekst etter at den er fylt ut.");
     const header = el("div", "", "section-header"); header.append(el("h3", "Spørsmål til spilleren")); form.append(header);
@@ -386,7 +405,7 @@ function renderNode() {
       const set = (key, value, rebuild = false) => editNode(current => { current.choices[index][key] = value; }, `choices/${index}/${key}`, rebuild);
       field(box, "Tekst på valget", choice.text, value => set("text", value), { area: true, compact: true });
       field(box, "Valg-ID", choice.id, value => set("id", value));
-      field(box, "Neste blokk", choice.next, value => set("next", value), { options: nodeOptions() });
+      field(box, "Neste blokk", choice.next, value => set("next", value, true), { options: nodeOptions() });
       const createNext = button(box, "Opprett neste hendelse", () => {
         selected = editor.addAfterChoice(selected, index);
         changed(true); graph.center(selected);
@@ -394,7 +413,16 @@ function renderNode() {
         title.focus(); title.select();
       });
       createNext.title = "Opprett og koble inn en hendelse her. Den tidligere fortsettelsen beholdes etter den nye blokken. Kartet ordnes ovenfra og ned; du kan angre hele handlingen.";
-      field(box, "Risikohint (valgfritt)", choice.hint ?? "", value => editNode(current => {
+      const randomTarget = data.nodes.find(node => node.id === choice.next)?.type === "random";
+      if (!randomTarget) button(box, "Legg inn tilfeldighet", () => {
+        selected = editor.addAfterChoice(selected, index, "random"); changed(true); graph.center(selected);
+      });
+      if (randomTarget || choice.showProbability) field(box, "Informasjon om risiko", choice.showProbability ? "probability" : choice.hint ? "hint" : "none", value => editNode(current => {
+        const item = current.choices[index];
+        if (value === "probability") item.showProbability = true; else delete item.showProbability;
+        if (value === "hint") item.hint ??= "Dette kan gå galt."; else delete item.hint;
+      }, `choices/${index}/risk`, true), { options: [["none", "Ingen informasjon"], ["hint", "Eget hint"], ["probability", "Vis sannsynlighet for suksess"]], path: `${box.dataset.path}/showProbability` });
+      if ((!randomTarget && !choice.showProbability) || (choice.hint && !choice.showProbability)) field(box, "Risikohint (valgfritt)", choice.hint ?? "", value => editNode(current => {
         if (value) current.choices[index].hint = value; else delete current.choices[index].hint;
       }, `choices/${index}/hint`));
       field(box, "Tilgang til valget", choice.availableIf ? "required" : "always", value => editNode(current => {
@@ -412,7 +440,7 @@ function renderNode() {
       }
       effectsEditor(box, choice, current => current.choices[index], `choices/${index}`);
     });
-    help(form, "Et forsøk som kan mislykkes, kan alltid velges og kobles til en betingelsesblokk. Bruk et risikohint fremfor å vise spilleren tallkravet.");
+    help(form, "Koble forsøket til Betingelse for krav til stats/flagg, eller Tilfeldighet for en trekning. Risikoinformasjon til spilleren er valgfritt.");
   } else {
     help(form, "Automatisk blokk: første oppfylte krav vinner. Felles effekter skjer etter at kravet er vurdert. Spilleren ser resultatteksten i neste hendelse.");
     effectsEditor(form, node, current => current, "shared");
@@ -565,7 +593,9 @@ function openPlay() {
   previewStory = story(); previewGame = null; showPlaySetup(true);
   const setup = $("play-setup"); setup.replaceChildren(); $("play-screen").replaceChildren(); $("play-error").textContent = "";
   let nodeId = previewStory.start;
+  let seed = "";
   const initialState = structuredClone(previewStory.initialState);
+  field(setup, "Seed (valgfritt)", "", value => { seed = value; }, { tip: "La feltet stå tomt for en ny seed, eller skriv et heltall fra 0 til 4294967295 for å gjenskape en runde." });
   help(setup, "Testen bruker en kopi av utkastet. Start ved begynnelsen eller ved en valgt blokk med egne startverdier. Tid og sted arves bare fra blokker du passerer i testen.");
   field(setup, "Start test ved", nodeId, value => { nodeId = value; }, { options: nodeOptions() });
   const selectedButton = button(setup, "Bruk valgt blokk", () => {
@@ -588,7 +618,8 @@ function openPlay() {
   }
   button(setup, "Start test", () => {
     try {
-      previewGame = startPreview(previewStory, { nodeId, initialState });
+      if (seed.trim() && !/^\d+$/.test(seed.trim())) throw new Error("Seed må være et heltall mellom 0 og 4294967295.");
+      previewGame = startPreview(previewStory, { nodeId, initialState, seed: seed.trim() ? Number(seed.trim()) : undefined });
       $("play-error").textContent = ""; renderPlay(); showPlaySetup(false);
     } catch (error) { $("play-error").textContent = error.message; }
   }, "primary");
@@ -619,7 +650,7 @@ function renderPlay() {
     if (choice.enabled && view.choices.length === 1) item.focus({ preventScroll: true });
     if (choice.hint || choice.disabledReason) help(screen, choice.enabled ? choice.hint : choice.disabledReason);
   }
-  if (view.type === "end") help(screen, "Testen er avsluttet. Bruk Start test for en ny runde.");
+  if (view.type === "end") { renderSeed(screen, view.seed); help(screen, "Testen er avsluttet. Bruk Start test for en ny runde."); }
 }
 function choosePreview(view, choice) {
   try {

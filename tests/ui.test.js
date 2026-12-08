@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { demo, copyDemo, inputStory } from "./helpers.js";
+import { demo, copyDemo, inputStory, randomStory } from "./helpers.js";
 
 // Minimal DOM-dobbel for å kjøre den faktiske adapteren uten en nettlesertjeneste.
 // Denne sjekker hendelser og tekst, ikke layout, native fokus eller mobilvisning.
@@ -78,6 +78,30 @@ async function load(t, { story = demo, status = 200, animate = false, desktop = 
     },
   };
 }
+
+for (const desktop of [true, false]) test(`skjult trekning og frivillig prosentvisning på ${desktop ? "PC" : "mobil"}, seed først ved avslutning`, async t => {
+  const story = randomStory(); story.nodes.find(node => node.type === "random").probability = 0;
+  const risk = story.nodes.find(node => node.id === "departure").choices[0]; risk.showProbability = true;
+  const ui = await load(t, { story, desktop });
+  assert.match(ui.get("choices").textContent, /0 % sannsynlighet for suksess/);
+  assert.doesNotMatch(ui.get("transcript").textContent, /Seed:|Tilfeldig snarvei/);
+  ui.click(1);
+  assert.match(ui.get("transcript").textContent, /Dagens første bom/);
+  assert.doesNotMatch(ui.get("transcript").textContent, /Seed:|Tilfeldig snarvei/);
+  ui.click(1); ui.click(3);
+  assert.match(ui.get("transcript").textContent, /Seed: \d+/);
+  const row = ui.get("transcript").children[0].children.find(item => item.className === "seed-summary");
+  const seed = row.children[0].textContent.replace("Seed: ", "");
+  let copied;
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { async writeText(value) { copied = value; } } } });
+  t.after(() => { if (original) Object.defineProperty(globalThis, "navigator", original); else delete globalThis.navigator; });
+  await row.children[1].fire("click"); assert.equal(copied, seed); assert.equal(row.children[2].textContent, "Seed kopiert.");
+  globalThis.navigator.clipboard.writeText = async () => { throw new Error("Avvist"); };
+  await row.children[1].fire("click"); assert.match(row.children[2].textContent, /Marker seed/);
+  ui.get("restart").fire("click");
+  assert.doesNotMatch(ui.get("transcript").textContent, /Seed:/);
+});
 
 test("terminalen laster første scene, stats og klikkbare valg", async t => {
   const ui = await load(t);

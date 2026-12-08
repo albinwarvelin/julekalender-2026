@@ -1,22 +1,10 @@
-import { GRID_SIZE, layoutGraph, links, nodeDimensions, snapPosition } from "./model.js";
-import { createLinkRouter, placeLinkLabel, roundedPath } from "./routing.js";
+import { arrangeGraph, GRID_SIZE, layoutGraph, links, nodeDimensions, snapPosition } from "./model.js";
+import { crossingGaps, routeConnections, roundedPath } from "./routing.js";
+import { formatNumber } from "../js/numbers.js";
+export { wrapLabel } from "./routing.js";
 
 const SVG = "http://www.w3.org/2000/svg";
-const labels = { scene: "Hendelse", check: "Betingelse", end: "Slutt", start: "Start", input: "Inndata" };
-export function wrapLabel(text, limit = 30) {
-  const lines = [];
-  for (const paragraph of String(text).split("\n")) {
-    let line = "";
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      if (line && line.length + word.length + 1 > limit) { lines.push(line); line = ""; }
-      let part = word;
-      while (part.length > limit) { if (line) { lines.push(line); line = ""; } lines.push(part.slice(0, limit)); part = part.slice(limit); }
-      line = line ? `${line} ${part}` : part;
-    }
-    lines.push(line);
-  }
-  return lines;
-}
+const labels = { scene: "Hendelse", check: "Betingelse", random: "Tilfeldighet", end: "Slutt", start: "Start", input: "Inndata" };
 function svg(tag, attributes = {}, text = "") {
   const node = document.createElementNS(SVG, tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
@@ -36,6 +24,12 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
   const ports = new Map();
   const nodeElements = new Map();
   let dimensions = {};
+  let plannedLayout, planSignature;
+  function automaticPlan() {
+    const signature = JSON.stringify([links(data), dimensions]);
+    if (signature !== planSignature) { plannedLayout = arrangeGraph(data, dimensions); planSignature = signature; }
+    return plannedLayout;
+  }
   const nodeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
     let changed = false;
     for (const { target } of entries) {
@@ -70,9 +64,6 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
   }
   function positionPorts() {
     for (const [id, group] of ports) {
-      const point = positions[id];
-      group.input.style.left = `${point.x + dimensions[id].width / 2 - 14}px`;
-      group.input.style.top = `${point.y - 14}px`;
       group.outputs.forEach((port, index) => {
         const source = sourcePoint(id, index);
         port.style.left = `${source.x - 14}px`; port.style.top = `${source.y - 14}px`;
@@ -83,6 +74,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     if (!connection) return false;
     connection.button.setAttribute("aria-pressed", "false");
     connection = null;
+    world.dataset.connecting = "false";
     drawLinks();
     return true;
   }
@@ -90,6 +82,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     cancelConnection(); pan = null; drag = null;
     const point = sourcePoint(id, index);
     connection = { id, index, button, point: { x: point.x, y: point.y + 70 } };
+    world.dataset.connecting = "true";
     button.setAttribute("aria-pressed", "true");
     drawLinks();
   }
@@ -101,37 +94,36 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
   }
   function targetAt(event) {
     const element = document.elementFromPoint(event.clientX, event.clientY);
-    return (element?.closest(".connection-input") ?? element?.closest(".graph-node"))?.dataset.nodeId;
+    return element?.closest(".graph-node")?.dataset.nodeId;
   }
 
   function drawLinks() {
     const layer = world.querySelector("svg");
     layer.replaceChildren();
     const defs = svg("defs");
-    const marker = svg("marker", { id: "edge-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
+    const marker = svg("marker", { id: "edge-arrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
     marker.append(svg("polygon", { points: "0,0 10,5 0,10" })); defs.append(marker); layer.append(defs);
-    const edges = links(data).filter(link => Object.hasOwn(positions, link.from) && Object.hasOwn(positions, link.to));
-    const blocks = data.nodes.map(node => ({ ...positions[node.id], ...dimensions[node.id] }));
-    const route = createLinkRouter(blocks), occupiedLabels = [], annotations = [];
-    const routed = edges.map(link => {
-      const to = positions[link.to];
-      const source = sourcePoint(link.from, link.index);
-      const x1 = source.x, y1 = source.y + 14;
-      const x2 = to.x + dimensions[link.to].width / 2, y2 = to.y - 14;
-      const points = route({ x: x1, y: y1 }, { x: x2, y: y2 });
-      return { link, points };
-    });
-    for (const { link, points } of routed) {
+    const blocks = Object.fromEntries(data.nodes.map(node => [node.id, { ...positions[node.id], ...dimensions[node.id] }]));
+    const plan = automaticPlan();
+    const arranged = data.nodes.every(node => positions[node.id].x === plan.positions[node.id].x && positions[node.id].y === plan.positions[node.id].y);
+    const measured = new Map();
+    function measure(line) {
+      if (!measured.has(line)) {
+        const probe = svg("text", {}, line); layer.append(probe);
+        measured.set(line, probe.getComputedTextLength?.() || line.length * 7.5); probe.remove();
+      }
+      return measured.get(line);
+    }
+    const routed = routeConnections(links(data), blocks, arranged ? plan.corridors : {}, measure), annotations = [];
+    const drawn = [];
+    for (const { points, lines, label, ...link } of routed) {
+      for (const gap of crossingGaps(points, drawn)) layer.append(svg("path", { d: roundedPath(gap), class: "crossing-gap" }));
       const edge = svg("path", { d: roundedPath(points), "marker-end": "url(#edge-arrow)", class: link.from === selected ? "selected-link" : "" });
       edge.append(svg("title", {}, link.label)); layer.append(edge);
+      drawn.push(points);
       {
-        const port = ports.get(link.from).outputs[link.index].textContent;
-        const lines = wrapLabel(`${port} · ${link.label}`);
-        const label = placeLinkLabel(points, lines, blocks, occupiedLabels, routed.filter(item => item.points !== points).map(item => item.points));
-        annotations.push(svg("path", { d: `M ${label.anchor.x} ${label.anchor.y} L ${label.attach.x} ${label.attach.y}`, class: "link-label-leader" }));
-        annotations.push(svg("circle", { cx: label.anchor.x, cy: label.anchor.y, r: 3, class: "link-label-anchor" }));
-        annotations.push(svg("rect", { x: label.x, y: label.y, width: label.width, height: label.height, rx: 4, class: "link-label-bg" }));
-        const text = svg("text", { x: label.textX, y: label.textY });
+        if (label.inline) annotations.push(svg("rect", { x: label.x, y: label.y, width: label.width, height: label.height, class: "link-label-bg" }));
+        const text = svg("text", { x: label.textX, y: label.textY, class: label.inline ? "link-label-inline" : "link-label-side" });
         for (const [index, line] of lines.entries()) text.append(svg("tspan", { x: label.textX, dy: index ? 16 : 0 }, line));
         annotations.push(text);
       }
@@ -225,6 +217,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     showPeers(users) { peers = users; showPeers(); },
     render(story, saved, selectedId) {
       connection = null; pan = null; drag = null;
+      world.dataset.connecting = "false";
       data = story; positions = layoutGraph(story, saved); selected = selectedId; dimensions = {};
       for (const button of nodeElements.values()) nodeObserver?.unobserve(button);
       nodeElements.clear();
@@ -247,13 +240,15 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
         id.title = node.id;
         header.append(title, id);
         const preview = document.createElement("span"); preview.className = "node-preview";
-        preview.textContent = node.text ?? `Betingelse med ${node.cases?.length ?? 0} utfall og Ellers.`;
+        preview.textContent = node.type === "random" ? `Lykkes ${formatNumber(node.probability)} % · Mislykkes ${formatNumber(100 - node.probability)} %` : node.text ?? `Betingelse med ${node.cases?.length ?? 0} utfall og Ellers.`;
         preview.title = preview.textContent;
         preview.style.width = `${nodeDimensions(node).width - 34}px`;
         button.append(header, preview);
         button.addEventListener("click", event => {
           // Pekerklikk håndteres ved pointerup fordi viewporten fanger pekeren.
-          if (event.detail === 0) onSelect(node.id);
+          if (event.detail === 0) {
+            if (connection) completeConnection(node.id); else onSelect(node.id);
+          }
         });
         button.addEventListener("pointerdown", event => {
           if (connection || event.button !== 0) return;
@@ -264,19 +259,12 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
         const fallback = nodeDimensions(node);
         dimensions[node.id] = { width: button.offsetWidth || fallback.width, height: button.offsetHeight || fallback.height };
         nodeElements.set(node.id, button); nodeObserver?.observe(button);
-        const input = document.createElement("button");
-        input.className = "connection-port connection-input";
-        input.dataset.nodeId = node.id;
-        input.title = `Inngang til «${node.title}»`;
-        input.setAttribute("aria-label", input.title);
-        input.addEventListener("click", () => completeConnection(node.id));
-        world.append(input);
         const outputs = [];
         for (const link of links(data).filter(item => item.from === node.id)) {
           const port = document.createElement("button");
           port.className = "connection-port connection-output";
           port.dataset.nodeId = node.id; port.dataset.index = String(link.index);
-          port.textContent = node.type === "start" || node.type === "input" ? "↵" : node.type === "check" && link.index === node.cases.length ? "E" : String(link.index + 1);
+          port.textContent = link.port;
           port.title = `Dra for å koble «${link.label}» fra «${node.title}»`;
           port.setAttribute("aria-label", port.title); port.setAttribute("aria-pressed", "false");
           port.addEventListener("pointerdown", event => {
@@ -290,7 +278,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
           });
           outputs.push(port); world.append(port);
         }
-        ports.set(node.id, { input, outputs });
+        ports.set(node.id, { outputs });
       }
       positions = layoutGraph(story, saved, dimensions);
       for (const button of world.children) if (typeof button.className === "string" && button.className.split(" ").includes("graph-node")) {
@@ -308,6 +296,6 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     zoom(delta) {
       zoomAt(zoom + delta, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
-    layout: () => layoutGraph(data, {}, dimensions),
+    layout: () => structuredClone(automaticPlan().positions),
   };
 }

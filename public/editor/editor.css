@@ -58,18 +58,21 @@ input[type=checkbox] { width: 1.1rem; min-height: 0; height: 1.1rem; }
 .graph-links path { fill: none; stroke: #72849f; stroke-width: 2; }
 .graph-links path.selected-link { stroke: #b4ceff; stroke-width: 3; }
 .graph-links path.pending-link { stroke: #c4dcff; stroke-width: 3; stroke-dasharray: 6 4; }
+.graph-links path.crossing-gap { stroke: #141923; stroke-width: 8; }
 .graph-links text { fill: #c1cee3; font: 13px system-ui, sans-serif; }
 .graph-links polygon { fill: #a5b9d8; }
-.graph-links .link-label-bg { fill: #1b2638; stroke: #526684; stroke-width: 1; }
-.graph-links path.link-label-leader { stroke: #a5b9d8; stroke-width: 1; }
-.graph-links .link-label-anchor { fill: #c4d8ff; stroke: #141923; stroke-width: 1; }
+.graph-links .link-label-bg { fill: #141923; stroke: none; }
+.graph-links text.link-label-side { paint-order: stroke; stroke: #141923; stroke-width: 4; stroke-linejoin: round; }
 .graph-node { position: absolute; z-index: 1; width: 216px; height: 108px; text-align: left; display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem 0.85rem; background: #202b3e; border: 1px solid #657fa9; border-left: 4px solid #9abfff; box-shadow: 0 4px 15px #0003; touch-action: none; cursor: move; }
 .connection-port { position: absolute; z-index: 2; width: 28px; min-height: 28px; height: 28px; padding: 0; border: 2px solid #a8c7fa; border-radius: 50%; background: #1d2c43; color: #e1edff; font-size: 0.875rem; line-height: 24px; text-align: center; touch-action: none; cursor: crosshair; }
-.connection-input { width: 20px; min-height: 20px; height: 20px; margin: 4px; background: #141923; }
+#graph-world[data-connecting=true] .graph-node { cursor: crosshair; }
+#graph-world[data-connecting=true] .graph-node:hover { outline: 2px solid #c4d8ff; outline-offset: 0; }
 .connection-output[aria-pressed=true], .connection-port:hover { background: #4c6d9a; outline: 2px solid #d2e3ff; outline-offset: 2px; }
 .node-error { color: #ffc5ae; font-size: 0.875rem; }
 .node-error:not(:empty) { margin-top: 0.75rem; }
 .graph-node.check { border-left-color: #eec477; } .graph-node.end { border-left-color: #d5b0ff; }
+.graph-node.random { border-left-color: #8ed1bc; }
+.seed-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; margin-top: 1rem; color: var(--muted); }
 .graph-node.selected { outline: 2px solid #c4d8ff; outline-offset: 3px; }
 .graph-node.has-peer { box-shadow: 0 0 0 3px var(--peer-color); }
 .peer-label { position: absolute; top: -26px; left: -4px; padding: 1px 7px; border-radius: 4px 4px 0 0; color: #111b2b; background: var(--peer-color); font: 600 12px/20px system-ui, sans-serif; max-width: 216px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
