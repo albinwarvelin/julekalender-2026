@@ -254,7 +254,7 @@ export function placeLinkLabel(points, lines, blocks, occupied, otherRoutes = []
 
 // Shared by automatic placement and rendering: arrival slots are assigned from
 // left to right, and long routes use the corridors reserved by the layout.
-export function routeConnections(edges, blocks, corridors = {}, measure) {
+export function routeConnectionPaths(edges, blocks, corridors = {}) {
   const valid = edges.filter(edge => Object.hasOwn(blocks, edge.from) && Object.hasOwn(blocks, edge.to)), targets = new Map(), counts = new Map();
   for (const edge of edges) counts.set(edge.from, (counts.get(edge.from) ?? 0) + 1);
   const key = edge => `${edge.from}/${edge.index}`;
@@ -284,12 +284,20 @@ export function routeConnections(edges, blocks, corridors = {}, measure) {
     });
     paths.set(edge, route(start, targets.get(edge), waypoints));
   }
-  const occupied = [];
-  return valid.map(edge => {
-    const points = paths.get(edge), lines = wrapLabel(`${edge.port ?? edge.index + 1} · ${edge.label}`);
-    const label = placeLinkLabel(points, lines, Object.values(blocks), occupied, [...paths.values()].filter(other => other !== points), measure);
-    return { ...edge, points, lines, label };
+  return valid.map(edge => ({ ...edge, points: paths.get(edge) }));
+}
+
+export function labelConnections(routes, blocks, measure) {
+  const occupied = [], rectangles = Object.values(blocks);
+  return routes.map(edge => {
+    const lines = wrapLabel(`${edge.port ?? edge.index + 1} · ${edge.label}`);
+    const label = placeLinkLabel(edge.points, lines, rectangles, occupied, routes.filter(other => other !== edge).map(other => other.points), measure);
+    return { ...edge, lines, label };
   });
+}
+
+export function routeConnections(edges, blocks, corridors = {}, measure) {
+  return labelConnections(routeConnectionPaths(edges, blocks, corridors), blocks, measure);
 }
 
 const rectangleOverlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));

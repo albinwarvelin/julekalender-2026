@@ -1,6 +1,7 @@
 import { formatNumber } from "./numbers.js";
 
 export const isInput = node => node.type === "start" || node.type === "input";
+export const normalizeText = value => value.normalize("NFC").toLocaleLowerCase("nb-NO").replace(/\s+/gu, " ").trim();
 const references = () => /@@|@([a-z][a-z0-9_]*)/g;
 export function variableReferences(text) {
   return [...String(text ?? "").matchAll(references())].filter(match => match[1]).map(match => match[1]);
@@ -64,7 +65,10 @@ export function validateVariables(story, { nodes, outgoing, reachable, reverse, 
       texts.push([`choices/${index}/text`, choice.text], [`choices/${index}/hint`, choice.hint], [`choices/${index}/unavailable/reason`, choice.unavailable?.reason]);
     }
     for (const [index, field] of (node.fields ?? []).entries()) texts.push([`fields/${index}/prompt`, field.prompt]);
-    for (const [field, text] of texts) for (const name of new Set(variableReferences(text))) {
+    const references = texts.flatMap(([field, text]) => [...new Set(variableReferences(text))].map(name => [field, name]));
+    for (const [index, choice] of (node.choices ?? []).entries()) if (choice.availableIf?.variable) references.push([`choices/${index}/availableIf/variable`, choice.availableIf.variable]);
+    for (const [index, outcome] of (node.cases ?? []).entries()) if (outcome.when.variable) references.push([`cases/${index}/when/variable`, outcome.when.variable]);
+    for (const [field, name] of references) {
       if (!Object.hasOwn(definitions, name)) issue("unknown-variable", `${path}/${field}`, `Ukjent variabel @${name}. Opprett den under «Variabler», eller rett navnet.`);
       else if (reachable.has(node.id) && !available.get(node.id).has(name)) {
         const missing = reverse.get(node.id).filter(parent => reachable.has(parent) && !available.get(parent).has(name) && !supplied.get(parent).has(name));

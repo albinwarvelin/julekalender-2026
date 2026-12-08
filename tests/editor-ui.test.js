@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { copyDemo, demo, randomStory } from "./helpers.js";
+import { copyDemo, demo, inputStory, randomStory } from "./helpers.js";
 import { DRAFT_KEY, LAYOUT_VERSION } from "../public/editor/model.js";
 import { entities, projectFromEntities } from "../public/editor/shared-model.js";
 
@@ -200,6 +200,77 @@ test("parametere starter kompakt, oppsummerer verdier og bevarer åpne rader ved
   assert.equal(energy().open, true);
   await ui.get("close-variables").click(); await ui.get("variables").click();
   assert.ok(entries().every(item => item.open === false));
+});
+
+test("betingelsesendringer gjenbruker blokker og ruter; bare Ordne graf flytter etter ny tekstlengde", async t => {
+  const data = copyDemo(); data.variables = { name: { label: "Navn", type: "text" } }; data.initialState.variables = { name: "Sara" };
+  data.nodes.find(node => node.type === "check").cases[0].when = { variable: "name", op: "contains", value: "sara" };
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  await ui.chooseNode("shortcut_check");
+  const world = ui.get("graph-world"), layer = world.querySelector("svg");
+  const blocks = world.children.filter(node => node.hasClass("graph-node"));
+  const listItems = [...ui.get("node-list").children];
+  const positions = JSON.parse(ui.storage.get(DRAFT_KEY)).positions;
+  const pathData = () => layer.children.filter(node => node.tagName === "path" && !node.hasClass("crossing-gap")).map(node => node.attributes.d);
+  const initialPaths = pathData();
+  for (const value of ["S", "Sa", "Sar", "Sara Hansen"]) {
+    await ui.input(ui.get("node-form"), "Verdi", value);
+    assert.ok(world.children.filter(node => node.hasClass("graph-node")).every((node, index) => node === blocks[index]));
+    assert.ok(ui.get("node-list").children.every((node, index) => node === listItems[index]));
+    assert.deepEqual(pathData(), initialPaths, "Sammenligningstekst skal ikke beregne andre pilruter");
+    assert.deepEqual(JSON.parse(ui.storage.get(DRAFT_KEY)).positions, positions);
+  }
+  assert.match(world.textContent, /@name inneholder «Sara Hansen»/);
+  await ui.input(ui.get("node-form"), "Krav til", "stat:energy", "change");
+  await ui.input(ui.get("node-form"), "Verdi", "55");
+  assert.deepEqual(pathData(), initialPaths);
+  await ui.input(ui.get("node-form"), "Krav til", "variable:name", "change");
+  const paths = layer.children.filter(node => node.tagName === "path");
+  await ui.chooseNode("departure");
+  assert.ok(layer.children.filter(node => node.tagName === "path").every((node, index) => node === paths[index]), "Bytte av valgt blokk skal bare endre markering");
+  await ui.chooseNode("shortcut_check");
+  await ui.input(ui.get("node-form"), "Verdi", "Et langt navn med mange mellomnavn som trenger mer plass på pilen. ".repeat(5));
+  assert.deepEqual(JSON.parse(ui.storage.get(DRAFT_KEY)).positions, positions);
+  await ui.get("arrange").click();
+  assert.ok(JSON.parse(ui.storage.get(DRAFT_KEY)).positions.shortcut_success.y > positions.shortcut_success.y);
+});
+
+test("effekter og koblingsforhåndsvisning beholder eksisterende piler", async t => {
+  const ui = await load(t); await ui.chooseNode("shortcut_check");
+  const world = ui.get("graph-world"), viewport = ui.get("graph-viewport"), layer = world.querySelector("svg");
+  const paths = layer.children.filter(node => node.tagName === "path");
+  await ui.input(ui.get("node-form"), "Energi: endring", "-15");
+  assert.deepEqual(layer.children.filter(node => node.tagName === "path"), paths);
+  const output = world.children.find(node => node.hasClass("connection-output") && node.dataset.nodeId === "shortcut_check");
+  await output.click();
+  const pending = layer.children.find(node => node.hasClass("pending-link"));
+  await viewport.fire("pointermove", { clientX: 900, clientY: 750 });
+  assert.equal(layer.children.find(node => node.hasClass("pending-link")), pending);
+  assert.deepEqual(layer.children.filter(node => node.tagName === "path" && !node.hasClass("pending-link")), paths);
+  await ui.shortcut("Escape"); assert.equal(layer.children.some(node => node.hasClass("pending-link")), false);
+});
+
+test("betingelseseditoren velger tekst- og tallvariabler og tegner forståelig piltekst", async t => {
+  const data = inputStory();
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  ui.get("new-type").value = "check"; await ui.get("add-node").click();
+  const checkId = ui.data().nodes.at(-1).id;
+  assert.equal(ui.findField(ui.get("node-form"), "Krav til").value, "variable:name");
+  await ui.input(ui.get("node-form"), "Verdi", "sara");
+  assert.match(ui.get("graph-world").textContent, /@name inneholder «sara»/);
+  await ui.input(ui.get("node-form"), "Krav til", "variable:age", "change");
+  assert.equal(ui.findField(ui.get("node-form"), "Verdi").type, "number");
+  await ui.input(ui.get("node-form"), "Verdi", "20.125");
+  assert.match(ui.get("graph-world").textContent, /@age ≥ 20,13/);
+  await ui.input(ui.get("node-form"), "Krav til", "variable:name", "change");
+  await ui.input(ui.get("node-form"), "Verdi", "sara");
+  await ui.input(ui.get("node-form"), "Sammenligning", "not_contains", "change");
+  await ui.chooseNode("start");
+  await ui.input(ui.get("node-form"), "Neste blokk", checkId, "change");
+  await ui.flush(); assert.equal(ui.get("validation-summary").textContent, "Historien er gyldig · 0 varsler");
+  await ui.get("export").click();
+  const exported = JSON.parse(await ui.downloaded[0].text());
+  assert.deepEqual(exported.nodes.at(-1).cases[0].when, { variable: "name", op: "not_contains", value: "sara" });
 });
 
 test("tilfeldighet redigeres, tegnes og testspilles med skjult trekning og seed på slutten", async t => {

@@ -19,6 +19,12 @@ function editorMap(mixed $value, bool $flags = false): void {
 }
 function editorCondition(mixed $value): void {
     if (!$value instanceof stdClass) throw new EditorRequestError('Et krav har feil format.');
+    if (property_exists($value, 'variable')) {
+        editorKeys($value, ['variable', 'op', 'value']);
+        $text = is_string($value->value ?? null);
+        if (!is_string($value->variable) || !preg_match('/^[a-z][a-z0-9_]*$/D', $value->variable) || (!$text && !editorNumber($value->value ?? null)) || !in_array($value->op ?? null, $text ? ['eq', 'ne', 'contains', 'not_contains'] : ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'], true)) throw new EditorRequestError('Et variabelkrav har ugyldig verdi eller sammenligning.');
+        return;
+    }
     $stat = property_exists($value, 'stat');
     editorKeys($value, [$stat ? 'stat' : 'flag', 'op', 'value']);
     $id = $stat ? ($value->stat ?? null) : ($value->flag ?? null);

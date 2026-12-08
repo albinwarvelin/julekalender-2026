@@ -1,5 +1,5 @@
 import { validateStory } from "./validation.js";
-import { inputValues, interpolate, isInput } from "./variables.js";
+import { inputValues, interpolate, isInput, normalizeText } from "./variables.js";
 import { formatNumber } from "./numbers.js";
 import { createSeed, drawRandom } from "./random.js";
 
@@ -15,14 +15,22 @@ export class GameError extends Error {
 
 function meets(condition, state) {
   if (!condition) return true;
-  const actual = Object.hasOwn(condition, "stat") ? state.stats[condition.stat] : state.flags[condition.flag];
+  let actual = Object.hasOwn(condition, "stat") ? state.stats[condition.stat] : state.flags[condition.flag];
+  let expected = condition.value;
+  if (Object.hasOwn(condition, "variable")) {
+    if (!Object.hasOwn(state.variables, condition.variable)) throw new GameError("unset-variable", `Variabelen @${condition.variable} mangler en verdi.`);
+    actual = state.variables[condition.variable];
+    if (typeof actual === "string") { actual = normalizeText(actual); expected = normalizeText(expected); }
+  }
   switch (condition.op) {
-    case "eq": return actual === condition.value;
-    case "ne": return actual !== condition.value;
-    case "gt": return actual > condition.value;
-    case "gte": return actual >= condition.value;
-    case "lt": return actual < condition.value;
-    case "lte": return actual <= condition.value;
+    case "eq": return actual === expected;
+    case "ne": return actual !== expected;
+    case "gt": return actual > expected;
+    case "gte": return actual >= expected;
+    case "lt": return actual < expected;
+    case "lte": return actual <= expected;
+    case "contains": return actual.includes(expected);
+    case "not_contains": return !actual.includes(expected);
     default: throw new GameError("invalid-condition", "Ukjent betingelsesoperator.");
   }
 }

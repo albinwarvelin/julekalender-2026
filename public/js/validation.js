@@ -121,6 +121,14 @@ export function validateStory(story) {
 
   function checkCondition(condition, path) {
     if (!condition) return;
+    if (Object.hasOwn(condition, "variable")) {
+      const definition = Object.hasOwn(story.variables ?? {}, condition.variable) ? story.variables[condition.variable] : null;
+      if (!definition) { issue(errors, "unknown-variable", `${path}/variable`, `Betingelsen viser til ukjent variabel @${condition.variable}. Velg en eksisterende variabel i «Krav til».`); return; }
+      const text = definition.type === "text", operators = text ? ["eq", "ne", "contains", "not_contains"] : ["eq", "ne", "gt", "gte", "lt", "lte"];
+      if (typeof condition.value !== (text ? "string" : "number")) issue(errors, "condition-value-type", `${path}/value`, `@${condition.variable} er en ${text ? "tekstvariabel. Skriv tekst" : "tallvariabel. Skriv et tall"} i «Verdi».`);
+      if (!operators.includes(condition.op)) issue(errors, "condition-operator", `${path}/op`, `Velg en ${text ? "tekstsammenligning, som «Inneholder»" : "tallsammenligning, som «Minst (≥)»"}, for @${condition.variable}.`);
+      return;
+    }
     const stat = Object.hasOwn(condition, "stat");
     const name = stat ? condition.stat : condition.flag;
     if (!Object.hasOwn(stat ? story.stats : story.initialState.flags, name)) {

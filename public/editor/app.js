@@ -26,6 +26,7 @@ let sharedUser = null;
 let localSnapshot;
 let chosenUser;
 let selectedSignature;
+let nodeListSignature;
 let settingsSignature;
 let parameterSection = "variables";
 const expandedParameters = new Set(), parameterSummaries = new Map();
@@ -214,11 +215,14 @@ function renderOverview() {
   $("undo").disabled = !editor.canUndo(); $("redo").disabled = !editor.canRedo();
   $("variables-undo").disabled = !editor.canUndo(); $("variables-redo").disabled = !editor.canRedo();
   const query = $("search").value.toLocaleLowerCase("nb");
-  $("node-list").replaceChildren();
-  for (const node of data.nodes.filter(node => `${node.title} ${node.id}`.toLocaleLowerCase("nb").includes(query))) {
-    const item = button($("node-list"), node.title || "Uten tittel", () => select(node.id, true), "node-item");
-    item.append(el("span", `${types[node.type]}${node.id === data.start ? " · Start" : ""}${node.time ? " · " + node.time : ""}`));
-    item.setAttribute("aria-current", String(node.id === selected));
+  const nextList = JSON.stringify([query, selected, data.start, data.nodes.map(node => [node.id, node.title, node.type, node.time])]);
+  if (nextList !== nodeListSignature) {
+    $("node-list").replaceChildren(); nodeListSignature = nextList;
+    for (const node of data.nodes.filter(node => `${node.title} ${node.id}`.toLocaleLowerCase("nb").includes(query))) {
+      const item = button($("node-list"), node.title || "Uten tittel", () => select(node.id, true), "node-item");
+      item.append(el("span", `${types[node.type]}${node.id === data.start ? " · Start" : ""}${node.time ? " · " + node.time : ""}`));
+      item.setAttribute("aria-current", String(node.id === selected));
+    }
   }
   graph.render(data, snapshot.positions, selected);
 }
@@ -243,20 +247,24 @@ function renderValidation() {
 function conditionEditor(parent, condition, update, key, path) {
   const content = el("div"); content.dataset.path = path; parent.append(content); parent = content;
   const data = story();
-  const isStat = Object.hasOwn(condition, "stat");
+  const kind = Object.hasOwn(condition, "stat") ? "stat" : Object.hasOwn(condition, "variable") ? "variable" : "flag";
+  const isNumber = kind === "stat" || (kind === "variable" && data.variables?.[condition.variable]?.type === "number");
+  const isText = kind === "variable" && !isNumber;
   const targets = [...Object.entries(data.stats).map(([id, stat]) => [`stat:${id}`, stat.label]),
-    ...Object.keys(data.initialState.flags).map(id => [`flag:${id}`, `Flagg: ${id}`])];
-  if (!targets.length) help(parent, "Legg til en stat eller et flagg i Historieinnstillinger for å definere dette kravet.");
-  field(parent, "Krav til", `${isStat ? "stat" : "flag"}:${condition.stat ?? condition.flag}`, value => {
+    ...Object.keys(data.initialState.flags).map(id => [`flag:${id}`, `Flagg: ${id}`]),
+    ...Object.entries(data.variables ?? {}).map(([id, variable]) => [`variable:${id}`, `Variabel: ${variable.label} (@${id})`])];
+  if (!targets.length) help(parent, "Legg til en stat, et flagg eller en variabel under «Variabler» for å definere dette kravet.");
+  field(parent, "Krav til", `${kind}:${condition[kind]}`, value => {
     const [kind, name] = value.split(":");
-    update(() => ({ [kind]: name, op: kind === "stat" ? "gte" : "eq", value: kind === "stat" ? data.stats[name].min : true }), key, true);
-  }, { options: targets, path: `${path}/${isStat ? "stat" : "flag"}` });
+    const text = kind === "variable" && data.variables[name].type === "text";
+    update(() => ({ [kind]: name, op: text ? "contains" : kind === "flag" ? "eq" : "gte", value: text ? "" : kind === "flag" ? true : kind === "stat" ? data.stats[name].min : 0 }), key, true);
+  }, { options: targets, path: `${path}/${kind}` });
   field(parent, "Sammenligning", condition.op, value => update(current => ({ ...current, op: value }), key), {
-    options: isStat ? [["gte", "Minst (≥)"], ["gt", "Større enn (>)"], ["lte", "Høyst (≤)"], ["lt", "Mindre enn (<)"], ["eq", "Lik (=)"], ["ne", "Ulik (≠)"]]
-      : [["eq", "Er"], ["ne", "Er ikke"]],
+    options: isNumber ? [["gte", "Minst (≥)"], ["gt", "Større enn (>)"], ["lte", "Høyst (≤)"], ["lt", "Mindre enn (<)"], ["eq", "Lik (=)"], ["ne", "Ulik (≠)"]]
+      : isText ? [["contains", "Inneholder"], ["not_contains", "Inneholder ikke"], ["eq", "Er lik"], ["ne", "Er ikke lik"]] : [["eq", "Er"], ["ne", "Er ikke"]],
   });
-  field(parent, isStat ? "Verdi" : "Flaggverdi", isStat ? condition.value : String(condition.value), value => update(current => ({ ...current, value: isStat ? value : value === "true" }), key),
-    isStat ? { type: "number" } : { options: [["true", "Ja"], ["false", "Nei"]] });
+  field(parent, kind === "flag" ? "Flaggverdi" : "Verdi", condition.value, value => update(current => ({ ...current, value: kind === "flag" ? value === "true" : value }), key),
+    isNumber ? { type: "number" } : isText ? { tip: "Tekst sammenlignes uten forskjell på store og små bokstaver. Unicode og ekstra mellomrom normaliseres; spillerens tekst beholdes til visning. Æ, ø og å er egne bokstaver." } : { options: [["true", "Ja"], ["false", "Nei"]] });
 }
 
 function effectsEditor(parent, owner, getOwner, key) {
@@ -429,7 +437,7 @@ function renderNode() {
         const item = current.choices[index];
         if (value === "always") { delete item.availableIf; delete item.unavailable; }
         else { item.availableIf = defaultCondition(data); item.unavailable = { mode: "disable", reason: "Kravet er ikke oppfylt." }; }
-      }, `choices/${index}/requirement`, true), { options: [["always", "Kan alltid forsøkes"], ["required", "Krever en stat eller et flagg"]] });
+      }, `choices/${index}/requirement`, true), { options: [["always", "Kan alltid forsøkes"], ["required", "Krever en stat, et flagg eller en variabel"]] });
       if (choice.availableIf) {
         conditionEditor(box, choice.availableIf, (fn, key, rebuild) => editNode(current => {
           const item = current.choices[index]; item.availableIf = fn(item.availableIf);

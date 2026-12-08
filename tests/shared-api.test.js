@@ -75,6 +75,20 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
     current = await request("Isak", "poll", { revision: -1 });
   });
 
+  await t.test("variabelkrav i betingelser og spillerens valg lagres gjennom PHP", async () => {
+    const draft = structuredClone(current.project);
+    draft.story.nodes.push({ id: "name_check", type: "check", title: "Navnesjekk", cases: [{ id: "sara", when: { variable: "name", op: "contains", value: "sara" }, next: "ending" }], fallback: { next: "ending" } },
+      { id: "name_choice", type: "scene", title: "Velg", text: "Velg", choices: [{ id: "special", text: "Spesielt valg", next: "ending", availableIf: { variable: "count", op: "gte", value: 2 }, unavailable: { mode: "disable", reason: "For få" } }] });
+    current = await request("Albin", "replace", { revision: current.revision, project: draft });
+    const received = await request("Peter", "poll", { revision: -1 }); assert.deepEqual(received.project, draft);
+    const invalid = structuredClone(draft); invalid.story.nodes.at(-2).cases[0].when.op = "gte";
+    await request("Peter", "replace", { revision: current.revision, project: invalid }, 400);
+    const condition = structuredClone(draft.story.nodes.at(-2)); condition.cases[0].when.value = "";
+    const saved = await request("Peter", "save", { revision: current.revision, delta: true, changes: [{ key: "node:name_check", version: current.versions["node:name_check"], value: { node: condition, position: null } }] });
+    assert.equal(saved.changes[0].value.node.cases[0].when.value, "");
+    current = await request("Isak", "poll", { revision: -1 });
+  });
+
   await t.test("tilfeldige utfall og frivillig prosentvisning deles gjennom PHP", async () => {
     const draft = structuredClone(current.project);
     const random = { id: "roll", type: "random", title: "Et forsøk", probability: 30, effects: { score: -1 }, success: { next: "ending", effects: { score: 10 } }, failure: { next: "ending" } };

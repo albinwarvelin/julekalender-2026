@@ -45,6 +45,14 @@ export function links(story) {
 }
 
 function conditionLabel(story, condition) {
+  if (Object.hasOwn(condition, "variable")) {
+    if (typeof condition.value === "string") {
+      const operator = { eq: "er lik", ne: "er ikke lik", contains: "inneholder", not_contains: "inneholder ikke" }[condition.op] ?? condition.op;
+      return `@${condition.variable} ${operator} «${condition.value}»`;
+    }
+    const operator = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" }[condition.op] ?? condition.op;
+    return `@${condition.variable} ${operator} ${formatNumber(condition.value)}`;
+  }
   if (Object.hasOwn(condition, "stat")) {
     const operator = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" }[condition.op] ?? condition.op;
     return `${story.stats[condition.stat]?.label ?? condition.stat} ${operator} ${formatNumber(condition.value)}`;
@@ -236,6 +244,10 @@ export function defaultCondition(story) {
   const stat = Object.keys(story.stats)[0];
   if (stat) return { stat, op: "gte", value: story.stats[stat].min };
   const flag = Object.keys(story.initialState.flags)[0];
+  if (!flag) {
+    const variable = Object.keys(story.variables ?? {})[0];
+    if (variable) return { variable, op: story.variables[variable].type === "text" ? "contains" : "gte", value: story.variables[variable].type === "text" ? "" : 0 };
+  }
   return { flag: flag ?? "missing_flag", op: "eq", value: true };
 }
 
@@ -292,6 +304,8 @@ export function readDraft(text) {
       if (Object.hasOwn(item, "text")) item.text = "Utkast";
       if (Object.hasOwn(item, "hint")) item.hint = "Utkast";
       if (item.unavailable) item.unavailable.reason = "Utkast";
+      const condition = item.when ?? item.availableIf;
+      if (condition && typeof condition.value === "string") condition.value = "Utkast";
     }
     if (node.fallback) node.fallback.next = "draft";
     if (isInput(node)) {

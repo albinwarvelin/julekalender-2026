@@ -248,6 +248,16 @@
               "type": "boolean"
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["variable", "op", "value"],
+          "properties": {
+            "variable": { "$ref": "#/$defs/id" },
+            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "not_contains"] },
+            "value": { "anyOf": [{ "$ref": "#/$defs/text" }, { "type": "number" }] }
+          }
         }
       ]
     },

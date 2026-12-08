@@ -99,7 +99,7 @@ Alle andre blokker må ha videre koblinger. En manglende kobling er en feil, ikk
 
 ## Betingelser og effekter
 
-Formatet bruker to enkle former for betingelser:
+Betingelser kan sjekke stats, flagg og egendefinerte variabler:
 
 ```json
 { "stat": "energy", "op": "gte", "value": 40 }
@@ -109,7 +109,17 @@ Formatet bruker to enkle former for betingelser:
 { "flag": "helped_friend", "op": "eq", "value": true }
 ```
 
-Stats støtter `eq`, `ne`, `gt`, `gte`, `lt` og `lte`. Flagg er boolske og støtter `eq` og `ne`. Referanser til ukjente stats eller flagg er feil. Betingelser er data, og skal ikke kjøres som JavaScript-uttrykk. Sammensatte betingelser kan innføres når historien trenger dem; demoen trenger bare én test om gangen.
+Stats støtter `eq`, `ne`, `gt`, `gte`, `lt` og `lte`. Flagg er boolske og støtter `eq` og `ne`. Referanser til ukjente stats, flagg eller variabler er feil. Betingelser er data, og skal ikke kjøres som JavaScript-uttrykk. Sammensatte betingelser kan innføres når historien trenger dem; demoen trenger bare én test om gangen.
+
+Eksempel på en tekstvariabel i et krav:
+
+```json
+{ "variable": "name", "op": "contains", "value": "sara" }
+```
+
+Tekstvariabler støtter `contains` (inneholder), `not_contains` (inneholder ikke), `eq` (er lik) og `ne` (er ikke lik). Begge sider normaliseres til Unicode NFC, små bokstaver med norsk språkregel, ett mellomrom mellom ord og ingen innledende/avsluttende mellomrom. «SARA   Marie» inneholder dermed «sara marie». `contains` søker etter en delstreng, ikke bare hele ord. Æ, ø, å og andre bokstaver med diakritiske tegn beholdes som egne bokstaver. Normaliseringen endrer bare sammenligningen; spillerens opprinnelige bruk av store/små bokstaver og mellomrom beholdes i lagret verdi og tekstvisning. Sammenligningsteksten er en bokstavelig verdi; `@` i den tolkes ikke som variabelinnsetting. Tom eller blank sammenligningstekst er ugyldig.
+
+Tallvariabler støtter samme operatorer som stats, og sammenlignes med full beregningspresisjon. `value` må være et tall for tallvariabler og tekst for tekstvariabler. Eksempel: `{ "variable": "age", "op": "gte", "value": 20 }`. Samme betingelsesformat brukes i `check.cases[].when` og i valgenes `availableIf`. Variabelen må være garantert utfylt før betingelsen på alle nåbare veier, også gjennom løkker og tilfeldige grener. Ellers gir valideringen en feil ved «Krav til» som peker på den manglende veien.
 
 Effekter har valgfrie felt:
 
