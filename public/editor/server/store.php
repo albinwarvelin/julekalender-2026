@@ -92,11 +92,22 @@ function editorProject(mixed $project): void {
     if (!$project instanceof stdClass || ($project->format ?? null) !== 1 || ($project->layoutVersion ?? null) !== 2 || !($project->story ?? null) instanceof stdClass || !($project->positions ?? null) instanceof stdClass) throw new EditorRequestError('Prosjektfilen har feil format. Bruk en .odag.json-fil fra editoren.');
     $story = $project->story;
     editorKeys($project, ['format', 'layoutVersion', 'story', 'positions']);
-    editorKeys($story, ['schemaVersion', 'id', 'version', 'title', 'description', 'start', 'stats', 'initialState', 'nodes']);
+    editorKeys($story, ['schemaVersion', 'id', 'version', 'title', 'description', 'start', 'stats', 'variables', 'initialState', 'nodes']);
+    if (property_exists($story, 'variables')) {
+        if (!$story->variables instanceof stdClass) throw new EditorRequestError('Variablene har feil format.');
+        foreach (get_object_vars($story->variables) as $id => $variable) {
+            if (!preg_match('/^[a-z][a-z0-9_]*$/D', $id) || !$variable instanceof stdClass || !is_string($variable->label ?? null) || !in_array($variable->type ?? null, ['text', 'number'], true)) throw new EditorRequestError('En variabel mangler gyldig ID, visningsnavn eller type.');
+            editorKeys($variable, ['label', 'type']);
+        }
+    }
     foreach (['id', 'title', 'start'] as $field) if (!isset($story->$field) || !is_string($story->$field)) throw new EditorRequestError('Prosjektet mangler ' . $field . '.');
     if (($story->schemaVersion ?? null) !== 1 || !is_int($story->version ?? null) || !($story->stats ?? null) instanceof stdClass || !($story->initialState ?? null) instanceof stdClass || !is_array($story->nodes ?? null) || count($story->nodes) < 1 || count($story->nodes) > 2000) throw new EditorRequestError('Historien har feil struktur eller for mange blokker.');
     $initial = $story->initialState;
-    editorKeys($initial, ['stats', 'score', 'flags']);
+    editorKeys($initial, ['stats', 'score', 'flags', 'variables']);
+    if (property_exists($initial, 'variables')) {
+        if (!$initial->variables instanceof stdClass) throw new EditorRequestError('Variabelverdiene har feil format.');
+        foreach (get_object_vars($initial->variables) as $id => $value) if (!preg_match('/^[a-z][a-z0-9_]*$/D', $id) || (!is_string($value) && !editorNumber($value))) throw new EditorRequestError('En variabelverdi har feil format.');
+    }
     editorMap($initial->stats ?? null); editorMap($initial->flags ?? null, true);
     if (!editorNumber($initial->score ?? null)) throw new EditorRequestError('Startpoengene må være et tall.');
     if (property_exists($story, 'description') && !is_string($story->description)) throw new EditorRequestError('Beskrivelsen må være tekst.');
@@ -106,9 +117,17 @@ function editorProject(mixed $project): void {
     }
     $seen = [];
     foreach ($story->nodes as $node) {
-        if (!$node instanceof stdClass || !is_string($node->id ?? null) || !preg_match('/^[a-z][a-z0-9_]*$/D', $node->id) || strlen($node->id) > 180 || isset($seen[$node->id]) || !is_string($node->title ?? null) || !in_array($node->type ?? null, ['scene', 'check', 'end'], true)) throw new EditorRequestError('Blokk-ID-er må være unike og bruke små engelske bokstaver, tall og understrek.');
+        if (!$node instanceof stdClass || !is_string($node->id ?? null) || !preg_match('/^[a-z][a-z0-9_]*$/D', $node->id) || strlen($node->id) > 180 || isset($seen[$node->id]) || !is_string($node->title ?? null) || !in_array($node->type ?? null, ['scene', 'check', 'end', 'start', 'input'], true)) throw new EditorRequestError('Blokk-ID-er må være unike og bruke små engelske bokstaver, tall og understrek.');
         $seen[$node->id] = true;
-        editorKeys($node, $node->type === 'check' ? ['id', 'type', 'title', 'effects', 'cases', 'fallback'] : ($node->type === 'scene' ? ['id', 'type', 'title', 'text', 'time', 'showTime', 'location', 'choices'] : ['id', 'type', 'title', 'text', 'time', 'showTime', 'location']));
+        $input = in_array($node->type, ['start', 'input'], true);
+        editorKeys($node, $node->type === 'check' ? ['id', 'type', 'title', 'effects', 'cases', 'fallback'] : array_merge(['id', 'type', 'title', 'text', 'time', 'showTime', 'location'], $input ? ['fields', 'next', 'effects'] : ($node->type === 'scene' ? ['choices'] : [])));
+        if ($input) {
+            if (!is_array($node->fields ?? null) || !is_string($node->next ?? null)) throw new EditorRequestError('En inndatablokk mangler feltliste eller neste blokk.');
+            foreach ($node->fields as $field) {
+                if (!$field instanceof stdClass || !is_string($field->variable ?? null) || !is_string($field->prompt ?? null)) throw new EditorRequestError('Et inndatafelt har feil format.');
+                editorKeys($field, ['variable', 'prompt']);
+            }
+        }
         foreach (['time', 'location'] as $field) if (property_exists($node, $field) && !is_string($node->$field)) throw new EditorRequestError('Tid og sted må være tekstfelt.');
         if (property_exists($node, 'showTime') && !is_bool($node->showTime)) throw new EditorRequestError('Vis klokkeslett må være ja eller nei.');
         if (property_exists($node, 'effects')) editorEffects($node->effects);

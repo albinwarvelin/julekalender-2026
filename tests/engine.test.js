@@ -7,7 +7,7 @@ test("starttilstanden bruker historiedata og første hendelses tid og sted", () 
   const game = createGame(demo);
   assert.deepEqual(game.getState(), {
     storyId: "odag_demo", storyVersion: 1, nodeId: "expedition_party", status: "playing",
-    time: "10:00", location: "Første leilighet på Moholt", ...demo.initialState, history: [],
+    time: "10:00", location: "Første leilighet på Moholt", ...demo.initialState, variables: {}, history: [],
   });
   assert.deepEqual(game.getView().stats.map(item => [item.id, item.value]), [["energy", 55], ["dignity", 50]]);
 });

@@ -1,10 +1,18 @@
 import { validateStory } from "../js/validation.js";
 import { createGame } from "../js/engine.js";
+import { isInput } from "../js/variables.js";
+import { formatNumber } from "../js/numbers.js";
 
 export const DRAFT_KEY = "odag.editor.draft.v1";
 export const LAYOUT_VERSION = 2;
 export const GRID_SIZE = 22;
 const ID = /^[a-z][a-z0-9_]*$/;
+
+// A conservative fallback for layout before browser font measurements exist.
+export function nodeDimensions(node) {
+  const title = Array.from(node.title || "Uten tittel").reduce((width, char) => width + (/[MWÆØÅ@]/.test(char) ? 14 : /[il., ]/.test(char) ? 4.5 : 8.5), 0);
+  return { width: Math.max(216, Math.ceil(title + node.id.length * 6.5 + 42)), height: 108 };
+}
 
 export function snapPosition(point) {
   return {
@@ -18,7 +26,7 @@ export function newStory() {
     schemaVersion: 1, id: "new_story", version: 1, title: "Ny historie", start: "start",
     stats: {}, initialState: { stats: {}, score: 0, flags: {} },
     nodes: [
-      { id: "start", type: "scene", title: "Første hendelse", text: "Skriv starten på historien her.", choices: [{ id: "continue", text: "Fortsett", next: "ending" }] },
+      { id: "start", type: "start", title: "Start", text: "Skriv starten på historien her.", fields: [], next: "ending" },
       { id: "ending", type: "end", title: "Avslutning", text: "Skriv hvordan historien slutter." },
     ],
   };
@@ -27,9 +35,18 @@ export function newStory() {
 export function links(story) {
   return story.nodes.flatMap(node => {
     const items = node.type === "scene" ? node.choices.map(choice => [choice.next, choice.text])
-      : node.type === "check" ? [...node.cases.map(item => [item.next, item.id]), [node.fallback.next, "Ellers"]] : [];
+      : node.type === "check" ? [...node.cases.map(item => [item.next, conditionLabel(story, item.when)]), [node.fallback.next, "Ellers"]] : isInput(node) ? [[node.next, "Fortsett"]] : [];
     return items.map(([to, label], index) => ({ from: node.id, to, label, index }));
   });
+}
+
+function conditionLabel(story, condition) {
+  if (Object.hasOwn(condition, "stat")) {
+    const operator = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" }[condition.op] ?? condition.op;
+    return `${story.stats[condition.stat]?.label ?? condition.stat} ${operator} ${formatNumber(condition.value)}`;
+  }
+  const value = condition.op === "ne" ? !condition.value : condition.value;
+  return `${condition.flag}: ${value ? "Ja" : "Nei"}`;
 }
 
 function uniqueId(story, base) {
@@ -40,9 +57,10 @@ function uniqueId(story, base) {
 }
 
 function createNode(story, type, next) {
-  if (!["scene", "check", "end"].includes(type)) throw new Error("Ukjent blokktype.");
+  if (!["scene", "check", "end", "input", "start"].includes(type)) throw new Error("Ukjent blokktype.");
   const node = { id: uniqueId(story, `${type}_1`), type, title: type === "scene" ? "Ny hendelse" : type === "check" ? "Ny betingelse" : "Ny avslutning" };
-  if (type === "scene") Object.assign(node, { text: "Skriv hva som skjer her.", choices: [{ id: "continue", text: "Fortsett", next }] });
+  if (isInput(node)) Object.assign(node, { title: type === "start" ? "Start" : "Nytt spørsmål", text: "Skriv hva som skjer her.", fields: [], next });
+  else if (type === "scene") Object.assign(node, { text: "Skriv hva som skjer her.", choices: [{ id: "continue", text: "Fortsett", next }] });
   else if (type === "end") node.text = "Skriv hvordan historien avsluttes.";
   else Object.assign(node, { cases: [{ id: "outcome_1", when: defaultCondition(story), next }], fallback: { next } });
   return node;
@@ -53,6 +71,7 @@ function renameLinks(story, from, to) {
   for (const node of story.nodes) {
     for (const item of node.choices ?? node.cases ?? []) if (item.next === from) item.next = to;
     if (node.fallback?.next === from) node.fallback.next = to;
+    if (isInput(node) && node.next === from) node.next = to;
   }
 }
 
@@ -114,6 +133,35 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
       });
       return id;
     },
+    addStart() {
+      let id;
+      change((story, positions) => {
+        if (story.nodes.some(node => node.type === "start")) throw new Error("Historien har allerede en startblokk.");
+        const node = createNode(story, "start", story.start);
+        if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
+        const old = positions[story.start];
+        if (old) positions[node.id] = snapPosition({ x: old.x, y: old.y - 220 });
+        story.nodes.unshift(node); story.start = node.id; id = node.id;
+      });
+      return id;
+    },
+    convert(id, type) {
+      change(story => {
+        const node = story.nodes.find(node => node.id === id);
+        if (!node || !["scene", "input"].includes(node.type) || !["scene", "input"].includes(type)) throw new Error("Bare hendelser og inndatablokker kan byttes mellom disse typene.");
+        if (type === node.type) return;
+        if (type === "input") {
+          if (node.choices.length > 1 || node.choices.some(choice => choice.availableIf || choice.hint)) throw new Error("Behold ett valg uten tilgangskrav eller risikohint før du bytter til inndata. Da bevares veien videre.");
+          node.next = node.choices[0]?.next ?? ""; node.fields = [];
+          if (node.choices[0]?.effects) node.effects = node.choices[0].effects;
+          delete node.choices;
+        } else {
+          node.choices = [{ id: "continue", text: "Fortsett", next: node.next, ...(node.effects ? { effects: node.effects } : {}) }];
+          delete node.fields; delete node.next; delete node.effects;
+        }
+        node.type = type;
+      });
+    },
     addAfterChoice(nodeId, index) {
       let id;
       change((story, positions) => {
@@ -139,6 +187,8 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         copy.id = copyId; copy.title += " (kopi)";
         for (const item of copy.choices ?? copy.cases ?? []) if (item.next === id) item.next = copyId;
         if (copy.fallback?.next === id) copy.fallback.next = copyId;
+        if (isInput(copy) && copy.next === id) copy.next = copyId;
+        if (copy.type === "start") copy.type = "input";
         story.nodes.push(copy);
         if (Object.hasOwn(layout, id)) layout[copyId] = snapPosition({ x: layout[id].x + 35, y: layout[id].y + 130 });
       });
@@ -152,6 +202,7 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         for (const node of story.nodes) {
           for (const item of node.choices ?? node.cases ?? []) if (item.next === id) item.next = "";
           if (node.fallback?.next === id) node.fallback.next = "";
+          if (isInput(node) && node.next === id) node.next = "";
         }
         delete layout[id];
       });
@@ -162,7 +213,7 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
         if (!story.nodes.some(item => item.id === targetId)) throw new Error("Målblokken finnes ikke.");
         if (!Number.isInteger(index) || index < 0) throw new Error("Koblingspunktet finnes ikke.");
         const target = node?.type === "scene" ? node.choices[index]
-          : node?.type === "check" ? (index === node.cases.length ? node.fallback : node.cases[index]) : null;
+          : node?.type === "check" ? (index === node.cases.length ? node.fallback : node.cases[index]) : node && isInput(node) && index === 0 ? node : null;
         if (!target) throw new Error("Koblingspunktet finnes ikke.");
         target.next = targetId;
       });
@@ -215,6 +266,7 @@ export function readDraft(text) {
   probe.id = "draft"; probe.title = "Utkast"; probe.version = 1;
   if (Object.hasOwn(probe, "description")) probe.description = "Utkast";
   for (const stat of Object.values(probe.stats ?? {})) stat.label = "Stat";
+  for (const variable of Object.values(probe.variables ?? {})) variable.label = "Variabel";
   for (const node of probe.nodes) {
     node.id = "draft"; node.title = "Utkast";
     if (node.type !== "check") {
@@ -229,6 +281,11 @@ export function readDraft(text) {
       if (item.unavailable) item.unavailable.reason = "Utkast";
     }
     if (node.fallback) node.fallback.next = "draft";
+    if (isInput(node)) {
+      node.next = "draft";
+      for (const field of node.fields ?? []) { field.variable = "draft"; field.prompt = "Spørsmål"; }
+      if (node.type === "input" && node.fields?.length === 0) node.fields.push({ variable: "draft", prompt: "Spørsmål" });
+    }
     // Tomme valglister er en redigerbar mellomtilstand.
     if (node.type === "scene" && node.choices?.length === 0) node.choices.push({ id: "draft", text: "Utkast", next: "draft" });
     if (node.type === "check" && node.cases?.length === 0) node.cases.push({ id: "draft", when: { flag: "draft", op: "eq", value: true }, next: "draft" });
@@ -242,8 +299,9 @@ export function saveDraft(storage, snapshot) {
   storage.setItem(DRAFT_KEY, exportProject(snapshot));
 }
 
-export function layoutGraph(story, saved = {}) {
+export function layoutGraph(story, saved = {}, dimensions = {}) {
   const positions = cleanPositions(saved);
+  const sizes = Object.fromEntries(story.nodes.map(node => [node.id, dimensions[node.id] ?? nodeDimensions(node)]));
   const depths = new Map(story.nodes.map(node => [node.id, 0]));
   const outgoing = new Map(story.nodes.map(node => [node.id, []]));
   for (const link of links(story)) {
@@ -270,21 +328,27 @@ export function layoutGraph(story, saved = {}) {
   for (const id of order.reverse()) {
     for (const next of forward.get(id)) depths.set(next, Math.max(depths.get(next), depths.get(id) + 1));
   }
-  const counts = new Map();
-  for (const depth of depths.values()) counts.set(depth, (counts.get(depth) ?? 0) + 1);
-  const width = Math.max(1, ...counts.values());
+  const rowWidths = new Map(), rowHeights = new Map(), rowTops = new Map();
+  for (const node of story.nodes) {
+    const depth = depths.get(node.id), size = sizes[node.id];
+    rowWidths.set(depth, (rowWidths.get(depth) ?? -74) + size.width + 74);
+    rowHeights.set(depth, Math.max(rowHeights.get(depth) ?? 0, size.height));
+  }
+  let top = 45;
+  for (const depth of [...rowHeights.keys()].sort((a, b) => a - b)) { rowTops.set(depth, top); top += rowHeights.get(depth) + 112; }
+  const width = Math.max(216, ...rowWidths.values());
   const rows = new Map();
-  const occupied = Object.values(positions);
+  const occupied = Object.entries(positions).filter(([id]) => sizes[id]).map(([id, point]) => ({ ...point, ...sizes[id] }));
   for (const node of story.nodes) {
     const depth = depths.get(node.id);
-    const column = rows.get(depth) ?? 0;
+    const column = rows.get(depth) ?? 0, size = sizes[node.id];
     if (!Object.hasOwn(positions, node.id)) {
-      const point = snapPosition({ x: 45 + ((width - counts.get(depth)) / 2 + column) * 290, y: 45 + depth * 220 });
+      const point = snapPosition({ x: 45 + (width - rowWidths.get(depth)) / 2 + column, y: rowTops.get(depth) });
       // Nye blokker skal ikke dekke blokker brukeren allerede har plassert.
-      while (occupied.some(other => Math.abs(other.x - point.x) < 246 && Math.abs(other.y - point.y) < 138)) point.x += Math.ceil(290 / GRID_SIZE) * GRID_SIZE;
-      positions[node.id] = point; occupied.push(point);
+      while (occupied.some(other => point.x < other.x + other.width + 30 && point.x + size.width + 30 > other.x && point.y < other.y + other.height + 30 && point.y + size.height + 30 > other.y)) point.x += Math.ceil((size.width + 74) / GRID_SIZE) * GRID_SIZE;
+      positions[node.id] = point; occupied.push({ ...point, ...size });
     }
-    rows.set(depth, column + 1);
+    rows.set(depth, column + size.width + 74);
   }
   return positions;
 }
@@ -292,6 +356,7 @@ export function layoutGraph(story, saved = {}) {
 export function startPreview(story, { nodeId = story.start, initialState = story.initialState } = {}) {
   const preview = structuredClone(story);
   preview.start = nodeId;
+  if (nodeId !== story.start) preview.nodes = preview.nodes.filter(node => node.type !== "start" || node.id === nodeId);
   preview.initialState = structuredClone(initialState);
   return createGame(preview);
 }

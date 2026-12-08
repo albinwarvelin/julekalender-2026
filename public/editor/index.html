@@ -14,6 +14,7 @@
         <button id="new-story">Ny historie</button>
         <button id="undo" title="Angre (Ctrl+Z)" disabled>Angre</button><button id="redo" title="Gjør om (Ctrl+Y eller Ctrl+Shift+Z)" disabled>Gjør om</button>
         <button id="settings" disabled>Historieinnstillinger</button>
+        <button id="variables" disabled>Variabler</button>
         <button id="import" title="Åpne en prosjektfil eller en spillhistorie i JSON-format">Åpne fil</button><input id="file" type="file" accept=".json,application/json" hidden>
         <button id="save-project" title="Lagre prosjekt (Ctrl+S)" disabled>Lagre prosjekt</button>
         <button id="export" title="Eksporter en gyldig historie til spillet" disabled>Eksporter historie</button><button id="play" class="primary" disabled>Testspill</button>
@@ -24,7 +25,7 @@
       <aside class="node-nav" aria-label="Hendelsesliste">
         <h2>Blokker <span id="node-count"></span></h2>
         <label for="search" class="sr-only">Søk i blokker</label><input id="search" type="search" placeholder="Søk etter tittel eller ID">
-        <div class="add-tools"><label for="new-type" class="sr-only">Ny blokktype</label><select id="new-type"><option value="scene">Hendelse</option><option value="check">Betingelse</option><option value="end">Slutt</option></select><button id="add-node" class="primary">Legg til</button></div>
+        <div class="add-tools"><label for="new-type" class="sr-only">Ny blokktype</label><select id="new-type"><option value="scene">Hendelse</option><option value="input">Inndata</option><option value="start">Start</option><option value="check">Betingelse</option><option value="end">Slutt</option></select><button id="add-node" class="primary">Legg til</button></div>
         <nav id="node-list" aria-label="Velg blokk"></nav>
       </aside>
       <div id="resize-left" class="panel-resizer" role="separator" tabindex="0" aria-label="Bredde på blokkliste" aria-orientation="vertical" title="Dra for å endre bredde. Piltaster justerer; dobbeltklikk tilbakestiller."></div>
@@ -39,7 +40,14 @@
     <dialog id="join-dialog" aria-labelledby="join-title"><div class="dialog-header"><h2 id="join-title">Åpne fellesprosjektet</h2><button id="close-join">Lukk</button></div><p>Velg hvem du er. Endringer deles med de andre hvert fjerde sekund.</p><div id="user-options" class="toolbar"></div><div id="initialize-shared" hidden><p>Det finnes ikke noe fellesprosjekt ennå. Del det åpne utkastet for å starte.</p><button id="share-current" class="primary">Del dette prosjektet</button></div><p id="join-error" role="alert"></p></dialog>
     <section id="load-error" hidden><p id="load-error-text"></p><button id="download-draft">Last ned bevart utkast</button><button id="use-demo">Åpne demo i stedet</button></section>
     <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Historieinnstillinger</h2><button id="close-settings">Lukk</button></div><p id="settings-error" role="alert"></p><div id="settings-form"></div></dialog>
-    <dialog id="play-dialog" aria-labelledby="play-title"><div class="dialog-header"><h2 id="play-title">Testspill utkastet</h2><button id="close-play">Lukk</button></div><div id="play-setup"></div><div id="play-screen" aria-live="polite"></div><p id="play-error" role="alert"></p></dialog>
+    <dialog id="variables-dialog" aria-labelledby="variables-title" class="parameter-workspace">
+      <div class="parameter-header"><h2 id="variables-title">Variabler, stats og flagg</h2><div class="toolbar"><button id="variables-undo" disabled>Angre</button><button id="variables-redo" disabled>Gjør om</button><button id="close-variables" class="primary">Tilbake til historien</button></div></div>
+      <div class="parameter-body"><nav id="variables-nav" aria-label="Velg parametergruppe"></nav><div class="parameter-content"><p id="variables-error" role="alert"></p><div id="variables-form"></div></div></div>
+    </dialog>
+    <dialog id="play-dialog" aria-labelledby="play-title" class="parameter-workspace preview-workspace">
+      <div class="parameter-header"><h2 id="play-title">Testspill utkastet</h2><div class="toolbar"><button id="toggle-play-setup" aria-expanded="true">Skjul testoppsett</button><button id="close-play" class="primary">Tilbake til historien</button></div></div>
+      <div class="preview-body"><aside id="play-setup" aria-label="Testoppsett"></aside><div class="preview-content"><div id="play-screen" aria-live="polite"></div><p id="play-error" role="alert"></p></div></div>
+    </dialog>
     <noscript>Aktiver JavaScript for å bruke historie-editoren.</noscript>
     <script type="module" src="./app.js"></script>
   </body>

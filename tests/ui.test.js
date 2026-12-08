@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { demo, copyDemo } from "./helpers.js";
+import { demo, copyDemo, inputStory } from "./helpers.js";
 
 // Minimal DOM-dobbel for å kjøre den faktiske adapteren uten en nettlesertjeneste.
 // Denne sjekker hendelser og tekst, ikke layout, native fokus eller mobilvisning.
@@ -26,7 +26,10 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
   setAttribute(name, value) { this.attributes[name] = value; }
   focus() { document.activeElement = this; }
-  querySelector() { return this.children.flatMap(item => item.children).find(item => item.tagName === "button" && !item.disabled); }
+  querySelector(selector) {
+    const all = element => element.children.flatMap(child => [child, ...all(child)]);
+    return all(this).find(item => item.tagName === (selector.startsWith("input") ? "input" : "button") && !item.disabled);
+  }
 }
 
 let sequence = 0;
@@ -84,6 +87,26 @@ test("terminalen laster første scene, stats og klikkbare valg", async t => {
   assert.match(ui.get("transcript").textContent, /Ekspedisjonsfest/);
   assert.match(ui.get("stats").textContent, /55/);
   assert.equal(ui.get("score").textContent, "Poeng: 0");
+});
+
+for (const desktop of [true, false]) test(`inndata på ${desktop ? "PC" : "mobil"} krever svar og viser spørsmål etter historieteksten`, async t => {
+  const ui = await load(t, { story: inputStory(), desktop });
+  assert.equal(ui.get("command-form").hidden, true);
+  assert.match(ui.get("transcript").textContent, /Skriv starten/);
+  const form = ui.get("choices").children[0].children[0];
+  assert.match(form.textContent, /Hva heter du/);
+  const first = form.children[0].children[1], second = form.children[1].children[1];
+  assert.equal(document.activeElement, first);
+  first.value = "   "; second.value = "20"; form.fire("submit", { preventDefault() {} });
+  assert.match(ui.get("input-error").textContent, /Svar på/);
+  assert.equal(ui.get("interaction").hidden, false);
+  first.value = "<script>Albin</script>"; second.value = "25,123";
+  form.fire("submit", { preventDefault() {} });
+  assert.equal(ui.get("interaction").hidden, true);
+  assert.match(ui.get("transcript").textContent, /Hei <script>Albin<\/script>, du er 25,12 år/);
+  assert.equal(ui.get("input-error").textContent, "");
+  form.fire("submit", { preventDefault() {} });
+  assert.match(ui.get("input-error").textContent, /tidligere visning/);
 });
 
 test("tastatur spiller hjelperuten til slutt og omstart rydder historikk og stats", async t => {

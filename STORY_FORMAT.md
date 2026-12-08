@@ -2,7 +2,7 @@
 
 Dette er første implementerte format, prøvd ut med [demo.json](public/story/demo.json). Historien har to fiktive temafester, ett sperret valg, ett forsøk med to utfall og to sluttblokker. Temaer, terskler, stats og poeng er eksempelinnhold som kan endres.
 
-Motoren ligger i [engine.js](public/js/engine.js), og det formelle JSON-schemaet ligger i [story.schema.json](schemas/story.schema.json). Bare `scene`, `check` og `end` er implementert. Tilfeldighet, inventory, achievements og tekstkommandoer kommer senere.
+Motoren ligger i [engine.js](public/js/engine.js), og det formelle JSON-schemaet ligger i [story.schema.json](schemas/story.schema.json). `start`, `input`, `scene`, `check` og `end` er implementert. Tilfeldighet, inventory, achievements og tekstkommandoer kommer senere. Eldre historier uten variabler og egen startblokk støttes fortsatt.
 
 ## Historiedokumentet
 
@@ -13,6 +13,7 @@ Motoren ligger i [engine.js](public/js/engine.js), og det formelle JSON-schemaet
 | `title` og `description` | Norsk navn og beskrivelse. |
 | `start` | ID-en til første blokk. |
 | `stats` | Tillatte stats, visningsnavn og nedre og øvre grense. |
+| `variables` | Valgfritt kart med egendefinerte tekst- og tallvariabler. Hver definisjon har `label` og `type` (`text` eller `number`). |
 | `initialState` | Startverdier for stats, poeng og flagg. Flaggene som finnes her, er de tillatte flaggene. |
 | `nodes` | En liste med blokker som kobles med ID-er. |
 
@@ -21,6 +22,29 @@ Blokk-ID-er er unike i historien. Valg-ID-er er unike innenfor hver hendelse; de
 Blokkene lagres som en liste, slik at dupliserte ID-er kan oppdages ved validering. Motoren kan senere lage et oppslagskart fra denne listen. Grafens plassering og zoom i editoren lagres separat fra spilldataene.
 
 ## Blokkene
+
+### Start og inndata: `start` og `input`
+
+Begge har `id`, `type`, `title`, `text`, `fields` og `next`, samt valgfrie `time`, `showTime`, `location` og `effects`. Hvert felt har `variable` (ID i `variables`) og `prompt` (spørsmålet). Ingen felt er forhåndsdefinert. En startblokk kan ha tom spørsmålsliste og må være historiens start, uten innkommende koblinger. En inndatablokk har minst ett spørsmål. Det er én vei videre.
+
+Spilleren leser hendelsesteksten og svarer på spørsmålene før Fortsett. Alle svar er obligatoriske; mellomrom alene teller ikke som tekst. Tall må være endelige og kan skrives med komma eller punktum. Svarene lagres samtidig; ugyldige eller gamle innsendinger endrer ikke tilstanden. Blokkens eventuelle effekter brukes én gang ved godkjent innsending.
+
+Eksempel på et spørsmål når `variables` inneholder `"name": { "label": "Navn", "type": "text" }`:
+
+```json
+{
+  "id": "ask_name", "type": "input", "title": "Et spørsmål",
+  "text": "Før vi går videre:",
+  "fields": [{ "variable": "name", "prompt": "Hva heter du?" }],
+  "next": "greeting"
+}
+```
+
+En senere tekst kan være `Hei @name!`. `@@` viser et vanlig @-tegn, og spillerens svar settes inn som ren tekst, uten HTML eller ny tolking av @-tegn. Tall formateres med høyst to desimaler; beregningsverdien beholdes.
+
+Variabler må ha verdi ved inngangen til blokken som bruker dem, også i titler, steder, valg, risikohint, sperreforklaringer og spørsmål. Verdier som samles inn i samme blokk er ennå ikke tilgjengelige i blokkens tekst eller spørsmål. Valideringen beregner snittet av verdier garantert av alle nåbare forgjengere og håndterer løkker. Ukjente eller muligens manglende verdier gir feil med felt og manglende vei. Betingelser vurderes konservativt som strukturelt mulige grener.
+
+Spilltilstanden har `variables`. Testoppsettet kan gi `initialState.variables` med riktige datatyper ved teststart midt i historien; dette kartet er valgfritt og tomt i vanlige nye historier. En inndatablokk forhåndsutfylles med tidligere verdi hvis den besøkes igjen.
 
 ### Hendelse: `scene`
 
@@ -140,6 +164,7 @@ game.choose({
 - `createGame(story)` validerer historien og oppretter en isolert spillrunde. Feil i historien gir en `GameError` med `code: "invalid-story"` og en liste `errors`.
 - `getView()` gir dagens tekst, tidspunkt, sted, poeng, stats og synlige valg. Valgene har `id`, `number`, `text`, `hint`, `enabled` og `disabledReason`. Nummereringen gjelder de synlige valgene; nedtonede valg har nummer, skjulte valg har det ikke.
 - `choose({ nodeId, revision, choiceId })` gjennomfører et tilgjengelig valg og returnerer en kopi av den nye tilstanden. `nodeId` og `revision` kommer fra visningen som viste valget. Revisjonen er antall gjennomførte spillervalg og hindrer at et gammelt klikk gjennomføres på nytt, også når historien returnerer til samme hendelse.
+- `submit({ nodeId, revision, values })` sender svar i en start-/inndatablokk, der `values` er et kart fra variabel-ID til svar. `getView().fields` gir spørsmål, felttype og eventuell tidligere verdi. Historikken lagrer slike handlinger som `{ nodeId, values }`; revisjonen teller også godkjente innsendinger.
 - `getState()` gir en kopi av spilltilstanden og gjør ingen endringer. Kalleren kan serialisere den, men lagring er ikke implementert. Motoren tar også kopi av historien ved oppstart, slik at endringer i originaldataene eller returnerte kopier ikke endrer en pågående runde.
 
 Ved en sluttblokk har visningen `type: "end"`, `endingId` og en tom valgliste. Ny runde opprettes ved et nytt kall til `createGame(story)`. Inntasting av nummer og tekst er grensesnittets ansvar; grensesnittet skal oversette til en valg-ID, mens motoren alltid kontrollerer kravene på nytt.

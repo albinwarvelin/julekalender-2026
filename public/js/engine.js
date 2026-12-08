@@ -1,4 +1,5 @@
 import { validateStory } from "./validation.js";
+import { inputValues, interpolate, isInput } from "./variables.js";
 
 const MAX_AUTOMATIC_STEPS = 100;
 
@@ -84,6 +85,7 @@ export function createGame(input) {
     time: null,
     location: null,
     ...structuredClone(story.initialState),
+    variables: structuredClone(story.initialState.variables ?? {}),
     history: [],
   }, story.start);
 
@@ -100,23 +102,24 @@ export function createGame(input) {
       choices.push({
         id: choice.id,
         number: choices.length + 1,
-        text: choice.text,
-        hint: choice.hint ?? null,
+        text: interpolate(choice.text, state.variables),
+        hint: choice.hint ? interpolate(choice.hint, state.variables) : null,
         enabled,
-        disabledReason: enabled ? null : choice.unavailable.reason,
+        disabledReason: enabled ? null : interpolate(choice.unavailable.reason, state.variables),
       });
     }
     return {
       nodeId: node.id,
       revision: state.history.length,
       type: node.type,
-      title: node.title,
-      text: node.text,
+      title: interpolate(node.title, state.variables),
+      text: interpolate(node.text, state.variables),
       time: node.showTime === false ? null : state.time,
-      location: state.location,
+      location: state.location === null ? null : interpolate(state.location, state.variables),
       score: state.score,
       stats: Object.entries(story.stats).map(([id, definition]) => ({ id, ...definition, value: state.stats[id] })),
       choices,
+      fields: (node.fields ?? []).map(field => ({ ...field, ...story.variables[field.variable], prompt: interpolate(field.prompt, state.variables), value: state.variables[field.variable] ?? "" })),
       endingId: state.status === "ended" ? node.id : null,
     };
   }
@@ -127,7 +130,7 @@ export function createGame(input) {
       throw new GameError("stale-choice", "Valget tilhører en tidligere visning av spillet.");
     }
     const node = nodes.get(state.nodeId);
-    const choice = node.choices.find(item => item.id === action.choiceId);
+    const choice = node.choices?.find(item => item.id === action.choiceId);
     if (!choice) throw new GameError("unknown-choice", "Valget finnes ikke i denne hendelsen.");
     if (!meets(choice.availableIf, state)) throw new GameError("choice-unavailable", "Kravene for dette valget er ikke oppfylt.");
 
@@ -138,5 +141,17 @@ export function createGame(input) {
     return getState();
   }
 
-  return Object.freeze({ getState, getView, choose });
+  function submit(action) {
+    if (!action || action.nodeId !== state.nodeId || action.revision !== state.history.length) throw new GameError("stale-input", "Svaret tilhører en tidligere visning av spillet.");
+    const node = nodes.get(state.nodeId);
+    if (!isInput(node) || state.status === "ended") throw new GameError("not-input", "Denne hendelsen venter ikke på et tekstsvar.");
+    const values = inputValues(node.fields, story.variables ?? {}, action.values);
+    const next = structuredClone(state);
+    Object.assign(next.variables, values); apply(next, node.effects);
+    next.history.push({ nodeId: node.id, values });
+    state = settle(next, node.next);
+    return getState();
+  }
+
+  return Object.freeze({ getState, getView, choose, submit });
 }

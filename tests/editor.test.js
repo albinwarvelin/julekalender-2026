@@ -2,14 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { copyDemo, demo, loopStory } from "./helpers.js";
 import { validateStory } from "../public/js/validation.js";
-import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, GRID_SIZE, layoutGraph, LAYOUT_VERSION, links, newStory, parseStory, readDraft, saveDraft, snapPosition, startPreview } from "../public/editor/model.js";
+import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, GRID_SIZE, layoutGraph, LAYOUT_VERSION, links, newStory, nodeDimensions, parseStory, readDraft, saveDraft, snapPosition, startPreview } from "../public/editor/model.js";
 
 test("en ny historie er gyldig og kan spilles til avslutning uten demoens innhold", () => {
   const data = newStory(); assert.equal(validateStory(data).valid, true);
   const game = startPreview(data); const view = game.getView();
-  game.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: "continue" });
+  game.submit({ nodeId: view.nodeId, revision: view.revision, values: {} });
   assert.equal(game.getView().type, "end");
   assert.deepEqual(data.stats, {});
+});
+
+test("lange titler og ID-er får større blokker og plass i automatisk oppsett", () => {
+  const data = copyDemo(); data.nodes[1].title = "En veldig lang tittel som skal få plass i sin helhet";
+  const short = nodeDimensions(data.nodes[0]), wide = nodeDimensions(data.nodes[1]);
+  assert.ok(wide.width > short.width);
+  assert.ok(nodeDimensions({ title: "Kort", id: "en_svært_lang_id_med_mange_tegn" }).width > 216);
+  const positions = layoutGraph(data);
+  for (let i = 0; i < data.nodes.length; i++) for (let j = i + 1; j < data.nodes.length; j++) {
+    const a = { ...positions[data.nodes[i].id], ...nodeDimensions(data.nodes[i]) }, b = { ...positions[data.nodes[j].id], ...nodeDimensions(data.nodes[j]) };
+    assert.equal(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height, false);
+  }
+  assert.deepEqual(layoutGraph(data, { [data.start]: { x: -88, y: -44 } })[data.start], { x: -88, y: -44 });
 });
 
 test("import og eksport beholder hele historieformatet uten editorens plasseringer", () => {
@@ -147,6 +160,9 @@ test("testspill fra valgt scene respekterer egne flagg og kan fullføres med sam
 });
 
 test("grafen viser begge koblingstyper og layout tåler løkker og beholder flyttede noder", () => {
+  assert.ok(links(demo).some(link => link.from === "shortcut_check" && link.label === "Energi ≥ 40"));
+  const flags = copyDemo(); flags.nodes.find(node => node.type === "check").cases[0].when = { flag: "helped_friend", op: "ne", value: false };
+  assert.ok(links(flags).some(link => link.label === "helped_friend: Ja"));
   assert.ok(links(demo).some(link => link.from === "shortcut_check" && link.to === "shortcut_failure" && link.label === "Ellers"));
   const data = loopStory(); const saved = { room: { x: 777, y: 888 } };
   const positions = layoutGraph(data, saved);

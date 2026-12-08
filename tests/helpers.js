@@ -1,8 +1,16 @@
 import { readFileSync } from "node:fs";
 import { createGame } from "../public/js/engine.js";
+import { newStory } from "../public/editor/model.js";
 
 export const demo = JSON.parse(readFileSync(new URL("../public/story/demo.json", import.meta.url), "utf8"));
 export const copyDemo = () => structuredClone(demo);
+export function inputStory() {
+  const story = newStory();
+  story.variables = { name: { label: "Navn", type: "text" }, age: { label: "Alder", type: "number" } };
+  story.nodes[0].fields = [{ variable: "name", prompt: "Hva heter du?" }, { variable: "age", prompt: "Hvor gammel er du?" }];
+  story.nodes[1].text = "Hei @name, du er @age år. @@navn er et eksempel.";
+  return story;
+}
 
 export function choose(game, choiceId) {
   const { nodeId, revision } = game.getView();
@@ -13,7 +21,7 @@ export function playHistory(story, history) {
   const game = createGame(story);
   for (const action of history) {
     const { revision } = game.getView();
-    game.choose({ ...action, revision });
+    if (action.values) game.submit({ ...action, revision }); else game.choose({ ...action, revision });
   }
   return game;
 }

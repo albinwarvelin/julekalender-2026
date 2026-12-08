@@ -1,4 +1,5 @@
 import validateSchema from "./generated/story-schema.js";
+import { isInput, validateVariables } from "./variables.js";
 
 export const pointerKey = value => String(value).replaceAll("~", "~0").replaceAll("/", "~1");
 const unescapeKey = value => value.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -8,6 +9,7 @@ export const fieldLabels = {
   cases: "Utfall", fallback: "Ellers (fallback)", start: "Startblokk", label: "Visningsnavn",
   min: "Nedre grense", max: "Øvre grense", value: "Verdi", op: "Sammenligning",
   version: "Innholdsversjon", description: "Beskrivelse", score: "Poeng", availableIf: "Tilgangskrav", when: "Krav",
+  fields: "Spørsmål til spilleren", variable: "Variabel", prompt: "Spørsmål", type: "Type",
 };
 
 export function describeIssue(story, issue) {
@@ -19,8 +21,10 @@ export function describeIssue(story, issue) {
     if (parts[2] === "choices") context.push(`valg ${Number(parts[3]) + 1}`);
     if (parts[2] === "cases") context.push(`utfall ${Number(parts[3]) + 1}`);
     if (parts[2] === "fallback") context.push("Ellers");
+    if (parts[2] === "fields") context.push(`spørsmål ${Number(parts[3]) + 1}`);
   } else {
-    context.push("Historieinnstillinger");
+    context.push(parts[0] === "variables" || parts[0] === "stats" || (parts[0] === "initialState" && ["stats", "flags", "variables"].includes(parts[1])) ? "Variabler" : "Historieinnstillinger");
+    if (parts[0] === "variables" && parts[1]) context.push(`variabel «${parts[1]}»`);
     const statIndex = parts.indexOf("stats");
     if (statIndex >= 0 && parts[statIndex + 1]) context.push(`stat «${parts[statIndex + 1]}»`);
   }
@@ -45,17 +49,18 @@ function schemaMessage(error, story) {
       if (error.instancePath.endsWith("/time")) return "Skriv et klokkeslett fra 00:00 til 23:59 (TT:MM), eller tøm feltet for å arve tiden.";
       if (params.pattern === "^[a-z][a-z0-9_]*$") return `ID-en «${typeof value === "string" ? value : error.propertyName ?? ""}» er ugyldig. Bruk små engelske bokstaver (a–z), tall og understrek (_), og start med en bokstav. Bytt for eksempel «å» med «a».`;
       return "Skriv tekst i feltet. Det kan ikke være tomt eller bare inneholde mellomrom.";
-    case "minItems": return error.instancePath.endsWith("/choices") ? "Legg til minst ett valg med knappen «Legg til valg»." : error.instancePath.endsWith("/cases") ? "Legg til minst ett utfall med knappen «Legg til utfall»." : `Listen må ha minst ${params.limit} element.`;
+    case "minItems": return error.instancePath.endsWith("/choices") ? "Legg til minst ett valg med knappen «Legg til valg»." : error.instancePath.endsWith("/cases") ? "Legg til minst ett utfall med knappen «Legg til utfall»." : error.instancePath.endsWith("/fields") ? "Legg til minst ett spørsmål med knappen «Legg til spørsmål»." : `Listen må ha minst ${params.limit} element.`;
     case "minimum": return `Verdien må være minst ${params.limit}.`;
     case "const": return `Verdien må være «${params.allowedValue}».`;
     case "enum": return `Tillatte verdier: ${params.allowedValues.join(", ")}.`;
     case "oneOf": return "Verdien må passe én av de tillatte blokk- eller betingelsestypene.";
-    case "discriminator": return "Ukjent eller manglende blokktype. Bruk scene, check eller end.";
+    case "discriminator": return "Ukjent eller manglende blokktype. Bruk scene, check, end, start eller input.";
     default: return "Verdien oppfyller ikke historieformatet.";
   }
 }
 
 function edges(node, path) {
+  if (isInput(node)) return [{ next: node.next, path: `${path}/next` }];
   if (node.type === "scene") {
     return node.choices.map((choice, index) => ({ next: choice.next, path: `${path}/choices/${index}/next` }));
   }
@@ -174,6 +179,7 @@ export function validateStory(story) {
 
   const reverse = new Map(story.nodes.map(node => [node.id, []]));
   for (const [id, targets] of outgoing) for (const { next } of targets) reverse.get(next).push(id);
+  validateVariables(story, { nodes, outgoing, reachable, reverse, paths }, (code, path, message) => issue(errors, code, path, message));
   const canEnd = new Set();
   pending.push(...story.nodes.filter(node => node.type === "end").map(node => node.id));
   while (pending.length) {

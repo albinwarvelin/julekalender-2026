@@ -41,7 +41,7 @@ class Element {
 }
 
 let sequence = 0;
-async function load(t, { draft, panels, api, failStorage = false, status = 200, confirmResult = true } = {}) {
+async function load(t, { draft, panels, api, measureNodes = {}, failStorage = false, status = 200, confirmResult = true } = {}) {
   const html = readFileSync(new URL("../public/editor/index.html", import.meta.url), "utf8");
   const elements = new Map([...html.matchAll(/<(\w+)\b[^>]*\bid="([^"]+)"[^>]*>/g)].map(match => {
     const element = new Element(match[1]);
@@ -65,7 +65,14 @@ async function load(t, { draft, panels, api, failStorage = false, status = 200, 
   globalThis.document = {
     body: new Element("body"),
     getElementById(id) { assert.ok(elements.has(id), `Mangler ${id}`); return elements.get(id); },
-    createElement: tag => new Element(tag),
+    createElement(tag) {
+      const element = new Element(tag);
+      Object.defineProperties(element, {
+        offsetWidth: { get() { return element.hasClass("graph-node") ? measureNodes[element.dataset.nodeId]?.width ?? 0 : 0; } },
+        offsetHeight: { get() { return element.hasClass("graph-node") ? measureNodes[element.dataset.nodeId]?.height ?? 0 : 0; } },
+      });
+      return element;
+    },
     createElementNS(namespace, tag) {
       const element = new Element(tag);
       // Real SVG nodes expose SVGAnimatedString, not a string, as className.
@@ -110,6 +117,11 @@ async function load(t, { draft, panels, api, failStorage = false, status = 200, 
   return {
     get, storage, downloaded, windowListeners, findField, findButton, confirmations,
     resizeText(input, width) { input.clientWidth = width; for (const observer of resizeObservers) if (observer.targets.has(input)) observer.callback([{ target: input }]); },
+    resizeGraphNode(id, width, height) {
+      measureNodes[id] = { width, height };
+      const target = get("graph-world").children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === id);
+      for (const observer of resizeObservers) if (observer.targets.has(target)) observer.callback([{ target }]);
+    },
     pointTo(element) { pointTarget = element; },
     async shortcut(key, options = {}) {
       let prevented = false;
@@ -121,7 +133,7 @@ async function load(t, { draft, panels, api, failStorage = false, status = 200, 
     async flush() { while (timers.size) { const [id, timer] = timers.entries().next().value; timers.delete(id); await timer.fn(); } },
     async tick(delay) { const entry = [...timers].find(([, timer]) => timer.delay === delay); assert.ok(entry, `Mangler timer på ${delay} ms`); timers.delete(entry[0]); await entry[1].fn(); },
     async chooseNode(id) {
-      const button = get("graph-world").children.find(item => item.hasClass("graph-node") && item.children[2].textContent === id);
+      const button = get("graph-world").children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === id);
       assert.ok(button, `Mangler grafnode ${id}`); await button.click();
     },
   };
@@ -140,10 +152,153 @@ test("editoren åpner demoen med graf, skjema og automatisk nettleserutkast", as
   await ui.get("redo").click(); assert.equal(ui.data().nodes[0].title, "Endret tittel");
 });
 
+test("kartet viser tittel og ID i én rad, tekstutdrag og hele tekstene på alle piler", async t => {
+  const data = copyDemo();
+  data.nodes[0].choices[0].text = "Dette er hele valgteksten som skal vises uten at noe kuttes bort fra pilen";
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  const world = ui.get("graph-world"), node = world.children.find(item => item.dataset.nodeId === data.start && item.hasClass("graph-node"));
+  assert.equal(node.children[0].className, "node-header");
+  assert.equal(node.children[0].children[0].textContent, data.nodes[0].title);
+  assert.equal(node.children[0].children[1].textContent, data.start);
+  assert.equal(node.children[1].className, "node-preview"); assert.equal(node.children[1].textContent, data.nodes[0].text);
+  const labels = world.querySelector("svg").children.filter(item => item.tagName === "text");
+  assert.equal(labels.length, data.nodes.reduce((sum, item) => sum + (item.choices?.length ?? (item.cases ? item.cases.length + 1 : 0)), 0));
+  assert.equal(labels[0].children.map(item => item.textContent).join(" "), `1 · ${data.nodes[0].choices[0].text}`);
+  assert.ok(labels[0].children.length > 1);
+  assert.ok(labels.some(label => label.textContent.includes("1 · Energi ≥ 40")));
+  assert.ok(labels.some(label => label.textContent.includes("E · Ellers")));
+  assert.equal(world.querySelector("svg").children.filter(item => item.hasClass("link-label-anchor")).length, labels.length);
+});
+
+test("parametere starter kompakt, oppsummerer verdier og bevarer åpne rader ved angre", async t => {
+  const ui = await load(t); await ui.get("variables").click();
+  await ui.findButton(ui.get("variables-nav"), "Stats (2)").click();
+  const entries = () => ui.get("variables-form").all().filter(item => item.hasClass("parameter-entry"));
+  const energy = () => entries().find(item => item.dataset.parameter === "stats/energy");
+  assert.ok(entries().every(item => item.open === false));
+  assert.match(energy().children[0].textContent, /Energi.*energy.*Start: 55.*0–100/);
+  energy().open = true; await energy().fire("toggle");
+  const body = energy().children[1];
+  const labels = body.children.filter(item => item.tagName === "label").map(item => item.children[0].textContent);
+  assert.deepEqual(labels, ["Visningsnavn", "Startverdi", "Nedre grense", "Øvre grense"]);
+  await ui.input(body, "Visningsnavn", "Overskudd");
+  assert.match(energy().children[0].textContent, /Overskudd/);
+  await ui.input(body, "Startverdi", "60");
+  assert.match(energy().children[0].textContent, /Start: 60/);
+  await ui.get("variables-undo").click();
+  assert.equal(energy().open, true); assert.match(energy().children[0].textContent, /Start: 55/);
+  await ui.findButton(ui.get("variables-nav"), "Flagg (1)").click();
+  const flag = entries().find(item => item.dataset.parameter === "flags/helped_friend");
+  assert.equal(flag.open, false); assert.match(flag.children[0].textContent, /Start: Nei/);
+  await ui.findButton(ui.get("variables-nav"), "Stats (2)").click();
+  assert.equal(energy().open, true);
+  await ui.get("close-variables").click(); await ui.get("variables").click();
+  assert.ok(entries().every(item => item.open === false));
+});
+
+test("målte blokkdimensjoner brukes av koblingspunkter, piler og sentrering", async t => {
+  const ui = await load(t, { measureNodes: { expedition_party: { width: 700, height: 140 } } });
+  const world = ui.get("graph-world"), positions = JSON.parse(ui.storage.get(DRAFT_KEY)).positions, origin = positions.expedition_party;
+  const node = world.children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "expedition_party");
+  assert.equal(node.children[0].children[0].textContent, demo.nodes[0].title);
+  const input = world.children.find(item => item.hasClass("connection-input") && item.dataset.nodeId === "expedition_party");
+  assert.equal(parseFloat(input.style.left), origin.x + 350 - 14);
+  const output = world.children.find(item => item.hasClass("connection-output") && item.dataset.nodeId === "expedition_party" && item.dataset.index === "0");
+  assert.equal(parseFloat(output.style.left), origin.x + 700 / 3 - 14);
+  assert.equal(parseFloat(output.style.top), origin.y + 140 - 14);
+  const path = world.querySelector("svg").children.find(item => item.tagName === "path").attributes.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  assert.equal(path[1], origin.y + 140 + 14);
+  await ui.get("center").click();
+  const transform = camera(world);
+  assert.equal(transform[0], 300 - origin.x - 350); assert.equal(transform[1], 200 - origin.y - 70);
+  const saved = ui.storage.get(DRAFT_KEY);
+  ui.resizeGraphNode("expedition_party", 900, 180);
+  assert.equal(parseFloat(input.style.left), origin.x + 450 - 14);
+  assert.equal(parseFloat(output.style.top), origin.y + 180 - 14);
+  assert.equal(ui.storage.get(DRAFT_KEY), saved);
+});
+
+test("arbeidsvisningen sletter flagg og stats, beholder referanser og støtter angre", async t => {
+  const ui = await load(t); await ui.get("variables").click();
+  await ui.findButton(ui.get("variables-nav"), "Flagg (1)").click();
+  const flags = () => ui.get("variables-form").children.find(section => section.dataset.section === "flags");
+  assert.equal(flags().hidden, false); assert.equal(flags().open, true);
+  await ui.findButton(flags(), "Slett flagg").click();
+  assert.deepEqual(ui.data().initialState.flags, {});
+  assert.equal(ui.data().nodes[0].choices[0].effects.flags.helped_friend, true);
+  assert.match(ui.get("variables-error").textContent, /Referanser i historien er beholdt/);
+  assert.match(ui.get("issues").textContent, /Ukjent flagg|ukjent flagg/);
+  assert.equal(await ui.shortcut("z", { ctrlKey: true }), true);
+  assert.deepEqual(ui.data().initialState.flags, demo.initialState.flags);
+  await ui.findButton(ui.get("variables-nav"), "Stats (2)").click();
+  const stats = ui.get("variables-form").children.find(section => section.dataset.section === "stats");
+  await ui.findButton(stats, "Slett stat").click();
+  assert.equal(Object.hasOwn(ui.data().stats, "energy"), false); assert.equal(Object.hasOwn(ui.data().initialState.stats, "energy"), false);
+  assert.equal(ui.data().nodes[0].choices[0].effects.stats.energy, -20);
+  await ui.get("close-variables").click();
+  const choice = ui.get("node-form").children.find(item => item.className === "choice-editor");
+  await ui.findButton(choice, "Fjern statseffekt: energy").click();
+  assert.equal(Object.hasOwn(ui.data().nodes[0].choices[0].effects.stats, "energy"), false);
+  assert.equal(ui.data().nodes[0].choices[0].effects.stats.dignity, 5);
+  assert.equal(ui.confirmations.length, 0);
+});
+
+test("testspill skjuler oppsettet etter start, kan vise det igjen og bevarer kartet", async t => {
+  const ui = await load(t); const before = ui.storage.get(DRAFT_KEY), world = ui.get("graph-world"), transform = world.style.transform;
+  await ui.get("play").click(); assert.equal(ui.get("play-setup").hidden, false);
+  await ui.findButton(ui.get("play-setup"), "Start test").click();
+  assert.equal(ui.get("play-setup").hidden, true); assert.equal(ui.get("toggle-play-setup").textContent, "Vis testoppsett");
+  await ui.get("toggle-play-setup").click(); assert.equal(ui.get("play-setup").hidden, false);
+  await ui.get("close-play").click();
+  assert.equal(ui.get("play-dialog").open, false);
+  assert.equal(ui.storage.get(DRAFT_KEY), before); assert.equal(world.style.transform, transform);
+});
+
+test("valg starter sammenfoldet og oppsummerer hele teksten og oppdaterte effekter", async t => {
+  const ui = await load(t);
+  const box = ui.get("node-form").children.find(item => item.className === "choice-editor");
+  assert.equal(box.open, false);
+  assert.match(box.children[0].textContent, /Valg 1 –/); assert.match(box.children[0].textContent, /Energi [−-]20/);
+  box.open = true; await box.fire("toggle");
+  await ui.input(box, "Tekst på valget", "Hele den nye teksten");
+  await ui.input(box, "Poeng: endring", "12.5");
+  assert.match(box.children[0].textContent, /Hele den nye teksten/); assert.match(box.children[0].textContent, /Poeng \+12,5/);
+  await ui.chooseNode("departure"); await ui.chooseNode("expedition_party");
+  assert.equal(ui.get("node-form").children.find(item => item.className === "choice-editor").open, true);
+});
+
+test("opprett variabel, bytt til inndata, skriv spørsmål og testspill med obligatorisk svar", async t => {
+  const data = copyDemo(); data.start = "start";
+  data.nodes = [{ id: "start", type: "scene", title: "Velkommen", text: "Først kommer historieteksten.", choices: [{ id: "continue", text: "Videre", next: "ending" }] }, { id: "ending", type: "end", title: "Slutt", text: "Hei @name" }];
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  await ui.get("settings").click();
+  assert.doesNotMatch(ui.get("settings-form").textContent, /Stats og startverdier|Flagg ved start/);
+  await ui.get("close-settings").click(); await ui.get("variables").click();
+  const variableForm = ui.get("variables-form");
+  assert.equal(variableForm.children[0].open, true);
+  assert.ok(variableForm.children.slice(1).every(section => section.open === false && section.hidden));
+  variableForm.children[0].open = true;
+  await ui.input(variableForm, "ID for ny variabel", "name");
+  await ui.findButton(variableForm, "Legg til variabel").click();
+  assert.equal(variableForm.children[0].open, true);
+  assert.deepEqual(ui.data().variables, { name: { label: "name", type: "text" } });
+  await ui.get("close-variables").click();
+  await ui.input(ui.get("node-form"), "Blokktype", "input", "change");
+  await ui.findButton(ui.get("node-form"), "Legg til spørsmål").click();
+  await ui.input(ui.get("node-form"), "Spørsmål", "Hva heter du?");
+  assert.equal(ui.data().nodes[0].next, "ending");
+  await ui.get("play").click(); await ui.findButton(ui.get("play-setup"), "Start test").click();
+  const screen = ui.get("play-screen"), form = screen.children.find(item => item.tagName === "form");
+  assert.match(screen.textContent, /historieteksten[\s\S]*Hva heter du/);
+  await form.fire("submit", { preventDefault() {} }); assert.match(ui.get("play-error").textContent, /Svar på/);
+  form.querySelector("input").value = "Isak";
+  await form.fire("submit", { preventDefault() {} }); assert.match(screen.textContent, /Hei Isak/);
+});
+
 test("valg kobles om i skjemaet og sperring, hint og effekter beholdes ved eksport", async t => {
   const ui = await load(t);
   await ui.chooseNode("disco_party");
-  const boxes = ui.get("node-form").children.filter(child => child.tagName === "fieldset");
+  const boxes = ui.get("node-form").children.filter(child => child.className === "choice-editor");
   await ui.input(boxes[0], "Neste blokk", "end_home", "change");
   await ui.input(boxes[0], "Når kravet ikke er oppfylt", "hide", "change");
   await ui.input(boxes[0], "Poeng: endring", "37");
@@ -304,6 +459,26 @@ test("piler går fra bunnen til toppen og fordeler forgreninger på egne utgange
   assert.equal(first.at(-1), positions.friend_helped.y - 14);
   assert.ok(first.at(-1) > first[1]);
   assert.notEqual(first[0], second[0]);
+});
+
+test("en pil går rundt en mellomliggende blokk og blir rett når blokken flyttes", async t => {
+  const data = copyDemo(); data.start = "start";
+  data.nodes = [
+    { id: "start", type: "scene", title: "Start", text: "Start", choices: [{ id: "continue", text: "Videre", next: "ending" }] },
+    { id: "middle", type: "end", title: "I veien", text: "Sidevei" },
+    { id: "ending", type: "end", title: "Slutt", text: "Ferdig" },
+  ];
+  const positions = { start: { x: 0, y: 0 }, middle: { x: 0, y: 220 }, ending: { x: 0, y: 440 } };
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, story: data, positions, layoutVersion: LAYOUT_VERSION }) });
+  const world = ui.get("graph-world"), viewport = ui.get("graph-viewport");
+  const path = () => world.querySelector("svg").children.find(item => item.tagName === "path").attributes.d;
+  const routed = path(); assert.match(routed, /Q/);
+  const middle = world.children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "middle");
+  await middle.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+  await viewport.fire("pointermove", { clientX: 550, clientY: 0 });
+  assert.notEqual(path(), routed); assert.doesNotMatch(path(), /Q/);
+  await viewport.fire("pointerup", { type: "pointerup" });
+  assert.deepEqual(ui.data(), data);
 });
 
 test("Ordne graf snur eldre utkast og kan angres uten å endre historien", async t => {
@@ -501,12 +676,14 @@ test("klikk på koblingsfeil velger riktig blokk og fokuserer neste-blokk-feltet
   assert.match(ui.get("validation-summary").textContent, /gyldig/);
 });
 
-test("feil i stats åpner innstillinger og markerer feltet som må rettes", async t => {
+test("feil i stats åpner Variabler, utvider seksjonen og markerer feltet som må rettes", async t => {
   const data = copyDemo(); data.stats.energy.min = 101;
   const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
   await ui.get("play").click();
-  assert.equal(ui.get("settings-dialog").open, true);
-  assert.equal(document.activeElement, ui.findField(ui.get("settings-form"), "Nedre grense"));
+  assert.equal(ui.get("variables-dialog").open, true);
+  assert.equal(ui.get("variables-form").children.find(child => child.dataset.section === "stats").open, true);
+  assert.equal(ui.get("variables-form").all().find(child => child.dataset.parameter === "stats/energy").open, true);
+  assert.equal(document.activeElement, ui.findField(ui.get("variables-form"), "Nedre grense"));
   assert.match(document.activeElement.parentElement.textContent, /Senk nedre grense/);
 });
 

@@ -1,0 +1,75 @@
+import { formatNumber } from "./numbers.js";
+
+export const isInput = node => node.type === "start" || node.type === "input";
+const references = () => /@@|@([a-z][a-z0-9_]*)/g;
+export function variableReferences(text) {
+  return [...String(text ?? "").matchAll(references())].filter(match => match[1]).map(match => match[1]);
+}
+export function interpolate(text, values) {
+  return String(text ?? "").replace(references(), (match, id) => {
+    if (!id) return "@";
+    if (!Object.hasOwn(values, id)) throw new Error(`Variabelen @${id} mangler en verdi.`);
+    return typeof values[id] === "number" ? formatNumber(values[id]) : values[id];
+  });
+}
+export function inputValues(fields, definitions, values) {
+  const result = {};
+  for (const field of fields) {
+    const raw = values?.[field.variable], label = definitions[field.variable].label;
+    if (raw === undefined || raw === null || String(raw).trim() === "") throw new Error(`Svar på «${label}» før du fortsetter.`);
+    if (definitions[field.variable].type === "number") {
+      const text = String(raw).trim().replace(",", ".");
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(Number(text))) throw new Error(`«${label}» må være et gyldig tall.`);
+      result[field.variable] = Number(text);
+    } else result[field.variable] = String(raw).trim();
+  }
+  return result;
+}
+
+export function validateVariables(story, { nodes, outgoing, reachable, reverse, paths }, issue) {
+  const definitions = story.variables ?? {}, all = Object.keys(definitions), initial = story.initialState.variables ?? {};
+  for (const [id, value] of Object.entries(initial)) {
+    if (!Object.hasOwn(definitions, id)) issue("unknown-variable", `/initialState/variables/${id}`, `Ukjent variabel @${id}.`);
+    else if (definitions[id].type === "number" ? typeof value !== "number" || !Number.isFinite(value) : typeof value !== "string" || !value.trim()) issue("variable-value", `/initialState/variables/${id}`, `Startverdien for @${id} har feil type eller er tom.`);
+  }
+  const supplied = new Map();
+  for (const node of nodes.values()) {
+    const fields = isInput(node) ? node.fields : [], seen = new Set();
+    for (const [index, field] of fields.entries()) {
+      const path = `${paths.get(node.id)}/fields/${index}/variable`;
+      if (!Object.hasOwn(definitions, field.variable)) issue("unknown-variable", path, `Ukjent variabel @${field.variable}. Opprett den under «Variabler».`);
+      if (seen.has(field.variable)) issue("duplicate-field", path, `@${field.variable} blir spurt om flere ganger i samme blokk.`);
+      seen.add(field.variable);
+    }
+    supplied.set(node.id, seen);
+    if (node.type === "start" && node.id !== story.start) issue("start-position", `${paths.get(node.id)}/type`, "En startblokk må være historiens start. Bruk en inndatablokk for spørsmål senere i historien.");
+    if (node.type === "start" && reverse.get(node.id).length) issue("start-incoming", paths.get(node.id), "Startblokken kan ikke ha innkommende koblinger.");
+  }
+  // Must-analysis: intersect values guaranteed by every reachable predecessor.
+  // Start at the lattice top for other nodes so loops cannot invent values.
+  const available = new Map([...reachable].map(id => [id, new Set(id === story.start ? Object.keys(initial) : all)]));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of reachable) {
+      if (id === story.start) continue;
+      const parents = reverse.get(id).filter(parent => reachable.has(parent));
+      const next = new Set(all.filter(name => parents.length && parents.every(parent => available.get(parent).has(name) || supplied.get(parent).has(name))));
+      if (next.size !== available.get(id).size || [...next].some(name => !available.get(id).has(name))) { available.set(id, next); changed = true; }
+    }
+  }
+  for (const node of nodes.values()) {
+    const path = paths.get(node.id), texts = [["title", node.title], ["text", node.text], ["location", node.location]];
+    for (const [index, choice] of (node.choices ?? []).entries()) {
+      texts.push([`choices/${index}/text`, choice.text], [`choices/${index}/hint`, choice.hint], [`choices/${index}/unavailable/reason`, choice.unavailable?.reason]);
+    }
+    for (const [index, field] of (node.fields ?? []).entries()) texts.push([`fields/${index}/prompt`, field.prompt]);
+    for (const [field, text] of texts) for (const name of new Set(variableReferences(text))) {
+      if (!Object.hasOwn(definitions, name)) issue("unknown-variable", `${path}/${field}`, `Ukjent variabel @${name}. Opprett den under «Variabler», eller rett navnet.`);
+      else if (reachable.has(node.id) && !available.get(node.id).has(name)) {
+        const missing = reverse.get(node.id).filter(parent => reachable.has(parent) && !available.get(parent).has(name) && !supplied.get(parent).has(name));
+        issue("unset-variable", `${path}/${field}`, `@${name} har ikke garantert en verdi her.${missing.length ? ` Veien via ${missing.map(id => `«${nodes.get(id).title || id}»`).join(", ")} mangler utfylling.` : " Spør om verdien i en tidligere blokk."}`);
+      }
+    }
+  }
+}

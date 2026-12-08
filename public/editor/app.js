@@ -5,9 +5,12 @@ import { initPanels } from "./panels.js";
 import { formatNumber } from "../js/numbers.js";
 import { createCollaboration } from "./collaboration.js";
 import { USERS } from "./shared-model.js";
+import { isInput } from "../js/variables.js";
+import { renderInputForm } from "../js/input-form.js";
 
 const $ = id => document.getElementById(id);
-const types = { scene: "Hendelse", check: "Betingelse", end: "Slutt" };
+const types = { scene: "Hendelse", check: "Betingelse", end: "Slutt", start: "Start", input: "Inndata" };
+const choiceSummaries = new Map(), openChoices = new Set();
 let editor;
 let selected;
 let rawDraft;
@@ -23,6 +26,8 @@ let localSnapshot;
 let chosenUser;
 let selectedSignature;
 let settingsSignature;
+let parameterSection = "variables";
+const expandedParameters = new Set(), parameterSummaries = new Map();
 const fields = new Map();
 let fieldSequence = 0;
 const textAreas = new Map();
@@ -53,11 +58,12 @@ function goToIssue(issue) {
   $("validation").open = true;
   const match = /^\/nodes\/(\d+)/.exec(issue.path);
   if (match) select(story().nodes[Number(match[1])].id, true);
+  else if (/^\/(variables|stats|initialState\/(stats|flags|variables))\b/.test(issue.path)) openVariables(issue.path.includes("/stats") ? "stats" : issue.path.includes("/flags") ? "flags" : "variables");
   else openSettings();
   markFields();
   const target = fieldAt(issue.path);
   if (!target) {
-    const message = match ? nodeError : $("settings-error");
+    const message = match ? nodeError : $($("variables-dialog").open ? "variables-error" : "settings-error");
     message.textContent = issue.message; message.tabIndex = -1;
     message.focus({ preventScroll: true }); message.scrollIntoView({ block: "nearest" });
     return;
@@ -83,8 +89,9 @@ function button(parent, text, action, className = "") {
 function attempt(action) {
   $("notice").textContent = "";
   $("settings-error").textContent = "";
+  $("variables-error").textContent = "";
   try { return action(); } catch (error) {
-    $($("settings-dialog").open ? "settings-error" : "notice").textContent = error.message;
+    $($("variables-dialog").open ? "variables-error" : $("settings-dialog").open ? "settings-error" : "notice").textContent = error.message;
   }
 }
 function field(parent, label, value, action, { type = "text", options, area = false, compact = false, commit = false, path, tip } = {}) {
@@ -133,6 +140,7 @@ function group(parent, title) {
 }
 function help(parent, text) { parent.append(el("p", text, "help")); }
 function story() { return editor.snapshot().story; }
+function nodeSignature(node) { const data = story(); return JSON.stringify([node, data.variables ?? {}, data.stats, Object.keys(data.initialState.flags)]); }
 function nodeOptions() { return [["", "Velg neste blokk …"], ...story().nodes.map(node => [node.id, `${node.title || node.id} (${node.id})`])]; }
 function persist() {
   if (sharedUser) return;
@@ -149,7 +157,11 @@ function changed(rebuild = false) {
   if (sharedUser) collaboration.changed(); else persist();
   renderOverview();
   if (rebuild) { renderNode(); markFields(); }
-  selectedSignature = JSON.stringify(story().nodes.find(node => node.id === selected));
+  for (const [index, summary] of choiceSummaries) {
+    const choice = story().nodes.find(node => node.id === selected)?.choices?.[index];
+    if (choice) { summary.children[0].textContent = `Valg ${index + 1} – ${choice.text}`; summary.children[1].textContent = effectSummary(choice.effects); }
+  }
+  selectedSignature = nodeSignature(story().nodes.find(node => node.id === selected));
   settingsSignature = metadataSignature();
   clearTimeout(validationTimer);
   validationTimer = setTimeout(renderValidation, 180);
@@ -199,6 +211,7 @@ function renderOverview() {
   document.title = `${data.title} · Historie-editor`;
   $("node-count").textContent = `(${data.nodes.length})`;
   $("undo").disabled = !editor.canUndo(); $("redo").disabled = !editor.canRedo();
+  $("variables-undo").disabled = !editor.canUndo(); $("variables-redo").disabled = !editor.canRedo();
   const query = $("search").value.toLocaleLowerCase("nb");
   $("node-list").replaceChildren();
   for (const node of data.nodes.filter(node => `${node.title} ${node.id}`.toLocaleLowerCase("nb").includes(query))) {
@@ -268,14 +281,16 @@ function effectsEditor(parent, owner, getOwner, key) {
     }, `${key}/effects/${section}/${name}`);
     details.firstChild.textContent = "Effekter · endringene er lagret";
   }
-  for (const [id, stat] of Object.entries(story().stats)) {
-    field(details, `${stat.label}: endring`, Object.hasOwn(effect.stats ?? {}, id) ? effect.stats[id] : 0, value => update("stats", id, value), { type: "number", path: `${base}/effects/stats/${pointerKey(id)}` });
+  for (const id of new Set([...Object.keys(story().stats), ...Object.keys(effect.stats ?? {})])) {
+    field(details, `${story().stats[id]?.label ?? `${id} (slettet stat)`}: endring`, Object.hasOwn(effect.stats ?? {}, id) ? effect.stats[id] : 0, value => update("stats", id, value), { type: "number", path: `${base}/effects/stats/${pointerKey(id)}` });
+    if (!Object.hasOwn(story().stats, id)) button(details, `Fjern statseffekt: ${id}`, () => editNode(node => { delete getOwner(node).effects.stats[id]; }, `${key}/remove-stat/${id}`, true), "danger");
   }
   field(details, "Poeng: endring", effect.score ?? 0, value => update("score", "score", value), { type: "number", path: `${base}/effects/score` });
-  for (const id of Object.keys(story().initialState.flags)) {
+  for (const id of new Set([...Object.keys(story().initialState.flags), ...Object.keys(effect.flags ?? {})])) {
     field(details, `Flagg: ${id}`, Object.hasOwn(effect.flags ?? {}, id) ? String(effect.flags[id]) : "", value => update("flags", id, value),
       { options: [["", "Uendret"], ["true", "Sett til ja"], ["false", "Sett til nei"]], path: `${base}/effects/flags/${pointerKey(id)}` });
   }
+  if (owner.effects) button(details, "Fjern effekter", () => editNode(node => { delete getOwner(node).effects; }, `${key}/remove-effects`, true), "danger");
   parent.append(details);
 }
 
@@ -296,9 +311,10 @@ function localId(items, base) {
 }
 
 function renderNode() {
+  choiceSummaries.clear();
   for (const path of fields.keys()) if (path.startsWith("/nodes/")) fields.delete(path);
   const data = story(); const node = data.nodes.find(node => node.id === selected);
-  selectedSignature = JSON.stringify(node);
+  selectedSignature = nodeSignature(node);
   const form = $("node-form"); form.replaceChildren();
   form.dataset.path = `/nodes/${data.nodes.indexOf(node)}`;
   const heading = el("div", "", "inspector-heading");
@@ -308,10 +324,14 @@ function renderNode() {
   button(actions, "Slett", deleteSelected, "danger").title = "Slett blokk (Delete). Ctrl+Z angrer.";
   const start = button(actions, node.id === data.start ? "Startblokk" : "Bruk som start", () => {
     editor.change(current => { current.start = selected; }); changed(true);
-  }); start.disabled = node.id === data.start;
+  }); start.disabled = node.id === data.start || data.nodes.some(node => node.type === "start");
   form.append(actions);
   nodeError = el("p", "", "node-error"); nodeError.setAttribute("role", "alert"); form.append(nodeError);
   field(form, "Tittel", node.title, value => editNode(current => { current.title = value; }, "title"));
+  if (["scene", "input"].includes(node.type)) field(form, "Blokktype", node.type, value => {
+    try { editor.convert(selected, value); } catch (error) { renderNode(); throw error; }
+    changed(true);
+  }, { options: [["scene", "Hendelse med valg"], ["input", "Inndata uten valg"]], tip: "Bytte av type kan angres med Ctrl+Z. Inndata har én vei videre; ved bytte til hendelse erstattes spørsmålene av et Fortsett-valg." });
   field(form, "Blokk-ID", node.id, value => {
     editor.rename(selected, value.trim()); selected = value.trim(); changed();
   }, { commit: true, tip: "ID-er bruker små engelske bokstaver (a–z), tall og understrek (_), og starter med en bokstav. Koblingene oppdateres automatisk når du endrer blokk-ID." });
@@ -330,13 +350,35 @@ function renderNode() {
     help(form, "Tom tid eller sted beholder verdien fra forrige hendelse. Skjul klokkeslett hvis tiden er irrelevant her; tidslinjen fortsetter uendret i neste hendelse.");
   }
   if (node.type === "end") { help(form, "Her avsluttes runden. En sluttblokk har ingen videre kobling."); return; }
+  if (isInput(node)) {
+    help(form, "Spørsmålene vises etter hendelsesteksten. Spilleren må svare på alle før Fortsett. Bruk @variabel i tekst etter at den er fylt ut.");
+    const header = el("div", "", "section-header"); header.append(el("h3", "Spørsmål til spilleren")); form.append(header);
+    button(header, "Legg til spørsmål", () => {
+      const variable = Object.keys(story().variables ?? {}).find(id => !node.fields.some(field => field.variable === id));
+      if (!variable) { openVariables(); $("variables-error").textContent = "Opprett en variabel først. Gå så tilbake og legg til spørsmålet."; return; }
+      editNode(current => { current.fields.push({ variable, prompt: "Skriv svaret her." }); }, "add-field", true);
+    });
+    node.fields.forEach((item, index) => {
+      const box = group(form, `Spørsmål ${index + 1}`); box.dataset.path = `${form.dataset.path}/fields/${index}`;
+      field(box, "Variabel", item.variable, value => editNode(current => { current.fields[index].variable = value; }, `fields/${index}/variable`), { options: Object.entries(data.variables ?? {}).map(([id, value]) => [id, `@${id} · ${value.label}`]), path: `${box.dataset.path}/variable` });
+      field(box, "Spørsmål", item.prompt, value => editNode(current => { current.fields[index].prompt = value; }, `fields/${index}/prompt`), { area: true, compact: true, path: `${box.dataset.path}/prompt` });
+      itemActions(box, index, node.fields.length, () => editNode(current => { current.fields.splice(index, 1); }, "remove-field", true), direction => editNode(current => moveItem(current, "fields", index, direction), "move-field", true));
+    });
+    field(form, "Neste blokk", node.next, value => editNode(current => { current.next = value; }, "next"), { options: nodeOptions(), path: `${form.dataset.path}/next` });
+    effectsEditor(form, node, current => current, "input-effects");
+    return;
+  }
   if (node.type === "scene") {
     const header = el("div", "", "section-header"); header.append(el("h3", "Spillerens valg"));
     button(header, "Legg til valg", () => editNode(current => {
       current.choices.push({ id: localId(current.choices, "choice"), text: "Nytt valg", next: "" });
     }, "add-choice", true)); form.append(header);
     node.choices.forEach((choice, index) => {
-      const box = group(form, `Valg ${index + 1}`);
+      const box = el("details", "", "choice-editor"), summary = el("summary");
+      const key = `${node.id}/${choice.id}`; box.open = openChoices.has(key);
+      box.addEventListener("toggle", () => { if (box.open) openChoices.add(key); else openChoices.delete(key); });
+      summary.append(el("span", `Valg ${index + 1} – ${choice.text}`), el("span", effectSummary(choice.effects), "choice-effects"));
+      box.append(summary); form.append(box); choiceSummaries.set(index, summary);
       box.dataset.path = `${form.dataset.path}/choices/${index}`;
       itemActions(box, index, node.choices.length,
         () => editNode(current => { current.choices.splice(index, 1); }, "remove-choice", true),
@@ -400,7 +442,14 @@ function renderNode() {
 
 function editStory(edit, key, rebuild = false) {
   editor.change(edit, `story/${key}`); changed();
-  if (rebuild) renderSettings();
+  for (const update of parameterSummaries.values()) update();
+  if (rebuild) { if ($("variables-dialog").open) renderVariables(); else renderSettings(); }
+}
+function effectSummary(effects = {}) {
+  const values = Object.entries(effects.stats ?? {}).map(([id, value]) => `${story().stats[id]?.label ?? id} ${value > 0 ? "+" : ""}${formatNumber(value)}`);
+  if (effects.score !== undefined) values.push(`Poeng ${effects.score > 0 ? "+" : ""}${formatNumber(effects.score)}`);
+  values.push(...Object.entries(effects.flags ?? {}).map(([id, value]) => `${id}: ${value ? "Ja" : "Nei"}`));
+  return values.join(" · ") || "Ingen effekter";
 }
 function openSettings() { editor.endGroup(); $("settings-error").textContent = ""; renderSettings(); markFields(); $("settings-dialog").showModal(); }
 function renderSettings() {
@@ -416,33 +465,89 @@ function renderSettings() {
   }, "description"), { area: true });
   field(form, "Startblokk", data.start, value => editStory(current => { current.start = value; }, "start"), { options: nodeOptions() });
   field(form, "Poeng ved start", data.initialState.score, value => editStory(current => { current.initialState.score = value; }, "score"), { type: "number", path: "/initialState/score" });
-  const stats = group(form, "Stats og startverdier");
+  if (!data.nodes.some(node => node.type === "start")) button(form, "Legg til startblokk", () => { selected = editor.addStart(); changed(true); renderSettings(); graph.center(selected); });
+}
+function openVariables(section = "variables") { parameterSection = section; expandedParameters.clear(); editor.endGroup(); $("variables-error").textContent = ""; renderVariables(true); markFields(); $("variables-dialog").showModal(); }
+function removeParameter(section, id) {
+  editStory(current => {
+    if (section === "stats") { delete current.stats[id]; delete current.initialState.stats[id]; }
+    else if (section === "flags") delete current.initialState.flags[id];
+    else { delete current.variables[id]; if (current.initialState.variables) delete current.initialState.variables[id]; }
+  }, `remove-${section}/${id}`, true);
+  renderValidation();
+  $("variables-error").textContent = `«${id}» er slettet. Du kan angre med Ctrl+Z.${validation.errors.length ? " Referanser i historien er beholdt. Valideringen viser hva som må rettes." : ""}`;
+}
+function renderVariables(reset = false) {
+  for (const path of fields.keys()) if (/^\/(variables|stats|initialState\/(stats|flags|variables))\b/.test(path)) fields.delete(path);
+  const data = story(), form = $("variables-form");
+  const opened = new Set(reset ? [] : [...form.children].filter(item => item.open).map(item => item.dataset.section));
+  parameterSummaries.clear();
+  form.replaceChildren(); settingsSignature = metadataSignature();
+  $("variables-nav").replaceChildren();
+  for (const [id, title, count] of [["variables", "Variabler", Object.keys(data.variables ?? {}).length], ["stats", "Stats", Object.keys(data.stats).length], ["flags", "Flagg", Object.keys(data.initialState.flags).length]]) {
+    const item = button($("variables-nav"), `${title} (${count})`, () => { parameterSection = id; renderVariables(true); markFields(); });
+    item.setAttribute("aria-current", String(parameterSection === id));
+  }
+  function section(id, title) { const box = el("details", "", "variable-section"); box.dataset.section = id; box.hidden = parameterSection !== id; box.open = parameterSection === id && (reset || opened.has(id)); box.append(el("summary", title)); form.append(box); return box; }
+  function entry(parent, kind, id, describe) {
+    const key = `${kind}/${id}`, item = el("details", "", "parameter-entry");
+    item.dataset.parameter = key; item.open = expandedParameters.has(key);
+    const summary = el("summary"), name = el("strong"), info = el("span", "", "parameter-info");
+    summary.append(name, info); item.append(summary);
+    const update = () => { const [title, description] = describe(story()); name.textContent = title; info.textContent = description; };
+    update(); parameterSummaries.set(key, update);
+    item.addEventListener("toggle", () => { if (item.open) expandedParameters.add(key); else expandedParameters.delete(key); });
+    const content = el("div", "", "parameter-fields"); content.dataset.path = `/${kind}/${pointerKey(id)}`;
+    item.append(content); parent.append(item); return content;
+  }
+  const variables = section("variables", "Variabler");
+  help(variables, "Tekst- og tallverdier som spilleren fyller inn. Bruk @id i tekst etter en start- eller inndatablokk. Skriv @@ for et vanlig @-tegn.");
+  for (const [id, variable] of Object.entries(data.variables ?? {})) {
+    const box = entry(variables, "variables", id, current => [current.variables?.[id]?.label ?? id, `@${id} · ${current.variables?.[id]?.type === "number" ? "Tall" : "Tekst"}`]);
+    field(box, "Visningsnavn", variable.label, value => editStory(current => { current.variables[id].label = value; }, `variables/${id}/label`));
+    field(box, "Felttype", variable.type, value => editStory(current => { current.variables[id].type = value; }, `variables/${id}/type`), { options: [["text", "Tekst"], ["number", "Tall"]], path: `${box.dataset.path}/type` });
+    button(box, "Slett variabel", () => removeParameter("variables", id), "danger");
+  }
+  let newVariable = "", variableType = "text";
+  field(variables, "ID for ny variabel", "", value => { newVariable = value.trim(); });
+  field(variables, "Type for ny variabel", variableType, value => { variableType = value; }, { options: [["text", "Tekst"], ["number", "Tall"]] });
+  button(variables, "Legg til variabel", () => {
+    checkId(newVariable);
+    if (Object.hasOwn(story().variables ?? {}, newVariable)) throw new Error("Denne variabelen finnes allerede.");
+    expandedParameters.add(`variables/${newVariable}`);
+    editStory(current => { current.variables ??= {}; current.variables[newVariable] = { label: newVariable, type: variableType }; }, "add-variable", true);
+  });
+  const stats = section("stats", "Stats og startverdier");
   for (const [id, stat] of Object.entries(data.stats)) {
-    const box = group(stats, id);
-    box.dataset.path = `/stats/${pointerKey(id)}`;
+    const box = entry(stats, "stats", id, current => [current.stats[id]?.label ?? id, `${id} · Start: ${formatNumber(current.initialState.stats[id] ?? 0)} · ${formatNumber(current.stats[id]?.min ?? 0)}–${formatNumber(current.stats[id]?.max ?? 0)}`]);
     field(box, "Visningsnavn", stat.label, value => editStory(current => { current.stats[id].label = value; }, `stats/${id}/label`));
+    field(box, "Startverdi", Object.hasOwn(data.initialState.stats, id) ? data.initialState.stats[id] : "", value => editStory(current => { current.initialState.stats[id] = value; }, `stats/${id}/initial`), { type: "number", path: `/initialState/stats/${pointerKey(id)}` });
     for (const [key, label] of [["min", "Nedre grense"], ["max", "Øvre grense"]]) {
       field(box, label, stat[key], value => editStory(current => { current.stats[id][key] = value; }, `stats/${id}/${key}`), { type: "number" });
     }
-    field(box, "Startverdi", Object.hasOwn(data.initialState.stats, id) ? data.initialState.stats[id] : "", value => editStory(current => { current.initialState.stats[id] = value; }, `stats/${id}/initial`), { type: "number", path: `/initialState/stats/${pointerKey(id)}` });
+    button(box, "Slett stat", () => removeParameter("stats", id), "danger");
   }
   let newStat = "";
   field(stats, "ID for ny stat", "", value => { newStat = value.trim(); });
   button(stats, "Legg til stat", () => {
     checkId(newStat);
     if (Object.hasOwn(story().stats, newStat)) throw new Error("Denne staten finnes allerede.");
+    expandedParameters.add(`stats/${newStat}`);
     editStory(current => { current.stats[newStat] = { label: newStat, min: 0, max: 100 }; current.initialState.stats[newStat] = 0; }, "add-stat", true);
   });
-  const flags = group(form, "Flagg ved start");
+  const flags = section("flags", "Flagg ved start");
   help(flags, "Flagg husker hva spilleren har gjort. De kan brukes i tilgangskrav og betingelsesblokker.");
   for (const [id, value] of Object.entries(data.initialState.flags)) {
-    field(flags, id, String(value), next => editStory(current => { current.initialState.flags[id] = next === "true"; }, `flags/${id}`), { options: [["false", "Nei"], ["true", "Ja"]], path: `/initialState/flags/${pointerKey(id)}` });
+    const box = entry(flags, "flags", id, current => [id, `Start: ${current.initialState.flags[id] ? "Ja" : "Nei"}`]);
+    field(box, id, String(value), next => editStory(current => { current.initialState.flags[id] = next === "true"; }, `flags/${id}`), { options: [["false", "Nei"], ["true", "Ja"]], path: `/initialState/flags/${pointerKey(id)}` });
+    button(box, "Slett flagg", () => removeParameter("flags", id), "danger");
   }
   let newFlag = "";
   field(flags, "ID for nytt flagg", "", value => { newFlag = value.trim(); });
   button(flags, "Legg til flagg", () => {
     checkId(newFlag);
     if (Object.hasOwn(story().initialState.flags, newFlag)) throw new Error("Dette flagget finnes allerede.");
+    expandedParameters.add(`flags/${newFlag}`);
     editStory(current => { current.initialState.flags[newFlag] = false; }, "add-flag", true);
   });
 }
@@ -457,7 +562,7 @@ function openPlay() {
     $("notice").textContent = `Testspill krever at ${validation.errors.length === 1 ? "feilen er rettet" : `de ${validation.errors.length} feilene er rettet`}. ${describeIssue(story(), validation.errors[0])} Trykk på en feil i listen for å gå til feltet.`;
     return;
   }
-  previewStory = story(); previewGame = null;
+  previewStory = story(); previewGame = null; showPlaySetup(true);
   const setup = $("play-setup"); setup.replaceChildren(); $("play-screen").replaceChildren(); $("play-error").textContent = "";
   let nodeId = previewStory.start;
   const initialState = structuredClone(previewStory.initialState);
@@ -474,19 +579,39 @@ function openPlay() {
   for (const [id, value] of Object.entries(initialState.flags)) {
     field(setup, `Flagg: ${id}`, String(value), next => { initialState.flags[id] = next === "true"; }, { options: [["false", "Nei"], ["true", "Ja"]] });
   }
+  for (const [id, definition] of Object.entries(previewStory.variables ?? {})) {
+    field(setup, `@${id} ved teststart`, initialState.variables?.[id] ?? "", value => {
+      initialState.variables ??= {};
+      if (String(value).trim()) initialState.variables[id] = definition.type === "number" ? Number(String(value).replace(",", ".")) : value;
+      else delete initialState.variables[id];
+    });
+  }
   button(setup, "Start test", () => {
     try {
       previewGame = startPreview(previewStory, { nodeId, initialState });
-      $("play-error").textContent = ""; renderPlay();
+      $("play-error").textContent = ""; renderPlay(); showPlaySetup(false);
     } catch (error) { $("play-error").textContent = error.message; }
   }, "primary");
   $("play-dialog").showModal();
+}
+function showPlaySetup(visible) {
+  $("play-setup").hidden = !visible;
+  $("play-dialog").dataset.setupHidden = String(!visible);
+  $("toggle-play-setup").setAttribute("aria-expanded", String(visible));
+  $("toggle-play-setup").textContent = visible ? "Skjul testoppsett" : "Vis testoppsett";
 }
 function renderPlay() {
   const view = previewGame.getView(); const screen = $("play-screen"); screen.replaceChildren();
   const meta = el("p", [view.time, view.location].filter(Boolean).join(" · "), "muted");
   meta.hidden = !meta.textContent;
   screen.append(meta, el("h3", view.title), el("p", view.text));
+  if (isInput(view)) {
+    const form = renderInputForm(screen, view, values => {
+      try { previewGame.submit({ nodeId: view.nodeId, revision: view.revision, values }); $("play-error").textContent = ""; renderPlay(); }
+      catch (error) { $("play-error").textContent = error.message; }
+    });
+    (form.querySelector("input") ?? form.querySelector("button"))?.focus({ preventScroll: true });
+  }
   help(screen, [...view.stats.map(stat => `${stat.label}: ${formatNumber(stat.value)}`), `Poeng: ${formatNumber(view.score)}`].join(" · "));
   for (const choice of view.choices) {
     const item = button(screen, `[${view.choices.length === 1 ? "Enter" : choice.number}] ${choice.text}`, () => choosePreview(view, choice));
@@ -525,7 +650,7 @@ function openStory(data, positions = {}, layoutVersion = LAYOUT_VERSION) {
     });
     $("notice").textContent = "Det eldre kartoppsettet er lagt ovenfra og ned. Bruk Angre for å få tilbake de tidligere plasseringene.";
   }
-  for (const id of ["settings", "save-project", "export", "play"]) $(id).disabled = false;
+  for (const id of ["settings", "variables", "save-project", "export", "play"]) $(id).disabled = false;
   $("workspace").hidden = false; $("load-error").hidden = true;
   renderOverview(); renderNode(); renderValidation(); persist();
 }
@@ -542,10 +667,11 @@ function receiveShared(nextEditor) {
   if (!nodes.some(node => node.id === selected)) selected = nodes.some(node => node.id === story().start) ? story().start : nodes[0].id;
   collaboration.selected(selected);
   renderOverview();
-  if (selectedSignature !== JSON.stringify(nodes.find(node => node.id === selected))) renderNode();
+  if (selectedSignature !== nodeSignature(nodes.find(node => node.id === selected))) renderNode();
   if ($("settings-dialog").open && settingsSignature !== metadataSignature()) renderSettings();
+  if ($("variables-dialog").open && settingsSignature !== metadataSignature()) renderVariables();
   renderValidation();
-  for (const id of ["settings", "save-project", "export", "play"]) $(id).disabled = false;
+  for (const id of ["settings", "variables", "save-project", "export", "play"]) $(id).disabled = false;
   $("workspace").hidden = false; $("load-error").hidden = true;
 }
 async function joinShared(name, initialize = false) {
@@ -600,7 +726,7 @@ $("leave-shared").addEventListener("click", () => {
   else openStory(newStory());
 });
 
-$("add-node").addEventListener("click", () => attempt(() => { selected = editor.add($("new-type").value); changed(true); graph.center(selected); }));
+$("add-node").addEventListener("click", () => attempt(() => { selected = $("new-type").value === "start" ? editor.addStart() : editor.add($("new-type").value); changed(true); graph.center(selected); }));
 $("search").addEventListener("input", () => renderOverview());
 $("undo").addEventListener("click", () => attempt(() => { editor.undo(); changed(true); }));
 $("redo").addEventListener("click", () => attempt(() => { editor.redo(); changed(true); }));
@@ -608,14 +734,21 @@ $("zoom-in").addEventListener("click", () => graph.zoom(0.1));
 $("zoom-out").addEventListener("click", () => graph.zoom(-0.1));
 $("center").addEventListener("click", () => graph.center());
 $("arrange").addEventListener("click", () => {
-  editor.change((data, positions) => { for (const id of Object.keys(positions)) delete positions[id]; Object.assign(positions, layoutGraph(data)); });
+  editor.change((data, positions) => { for (const id of Object.keys(positions)) delete positions[id]; Object.assign(positions, graph.layout()); });
   changed(); graph.center();
 });
 $("settings").addEventListener("click", () => attempt(openSettings));
+$("variables").addEventListener("click", () => attempt(() => openVariables()));
+function parameterHistory(action) { attempt(() => { editor[action](); changed(true); renderVariables(); renderValidation(); }); }
+$("variables-undo").addEventListener("click", () => parameterHistory("undo"));
+$("variables-redo").addEventListener("click", () => parameterHistory("redo"));
+$("close-variables").addEventListener("click", () => $("variables-dialog").close());
+$("variables-dialog").addEventListener("close", () => { if (editor) { editor.endGroup(); renderNode(); renderValidation(); } });
 $("close-settings").addEventListener("click", () => $("settings-dialog").close());
 $("settings-dialog").addEventListener("close", () => { if (editor) { editor.endGroup(); renderNode(); } });
 $("play").addEventListener("click", () => attempt(openPlay));
 $("close-play").addEventListener("click", () => $("play-dialog").close());
+$("toggle-play-setup").addEventListener("click", () => showPlaySetup($("play-setup").hidden));
 $("export").addEventListener("click", () => attempt(() => {
   const data = story(); download(`${data.id}.json`, exportStory(data));
   $("notice").textContent = "JSON-eksporten er startet. Nettleserutkastet beholdes.";
@@ -673,6 +806,11 @@ window.addEventListener("keydown", event => {
   }
   const editing = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName?.toUpperCase()) || event.target?.isContentEditable;
   if (editing || event.target?.getAttribute?.("role") === "separator" || $("settings-dialog").open || $("play-dialog").open || $("join-dialog").open) return;
+  if ($("variables-dialog").open) {
+    const action = modifier && key === "z" ? (event.shiftKey ? "redo" : "undo") : modifier && key === "y" ? "redo" : null;
+    if (action) { event.preventDefault(); if (!event.repeat) parameterHistory(action); }
+    return;
+  }
   let action;
   if (modifier && key === "z") action = () => $(event.shiftKey ? "redo" : "undo").click();
   else if (modifier && key === "y") action = () => $("redo").click();

@@ -1,5 +1,7 @@
 import { createGame } from "./engine.js";
 import { formatNumber } from "./numbers.js";
+import { isInput } from "./variables.js";
+import { renderInputForm } from "./input-form.js";
 
 const transcript = document.getElementById("transcript");
 const choices = document.getElementById("choices");
@@ -82,6 +84,15 @@ function renderControls(view) {
   }
   choices.replaceChildren();
   interaction.hidden = view.type === "end";
+  interaction.className = isInput(view) ? "input-interaction" : "";
+  form.hidden = isInput(view);
+  if (isInput(view)) {
+    const item = document.createElement("li"); choices.append(item);
+    renderInputForm(item, view, values => {
+      try { game.submit({ nodeId: view.nodeId, revision: view.revision, values }); showNext(); }
+      catch (error) { errorMessage.textContent = error.message; }
+    });
+  }
   const single = view.choices.length === 1;
   command.placeholder = single ? "Trykk Enter for å gå videre …" : "Skriv et nummer …";
   command.setAttribute("aria-label", single ? "Trykk Enter for å gå videre" : "Skriv nummeret på et valg og trykk Enter");
@@ -101,17 +112,20 @@ function renderControls(view) {
 function makeChoice(view, choice) {
   try {
     game.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: choice.id });
-    errorMessage.textContent = "";
-    command.value = "";
-    const next = game.getView();
-    showScene(next);
-    renderControls(next);
-    document.getElementById("terminal").scrollIntoView({ block: "start" });
-    if (next.type === "end") restart.focus({ preventScroll: true });
-    else if (desktopInput.matches) command.focus({ preventScroll: true });
+    showNext();
   } catch (error) {
     errorMessage.textContent = error.message;
   }
+}
+function focusControls(view) {
+  if (view.type === "end") restart.focus({ preventScroll: true });
+  else if (isInput(view)) (choices.querySelector("input") ?? choices.querySelector("button"))?.focus({ preventScroll: true });
+  else if (desktopInput.matches) command.focus({ preventScroll: true });
+}
+function showNext() {
+  errorMessage.textContent = ""; command.value = "";
+  const next = game.getView(); showScene(next); renderControls(next);
+  document.getElementById("terminal").scrollIntoView({ block: "start" }); focusControls(next);
 }
 
 function start() {
@@ -121,14 +135,13 @@ function start() {
   showScene(game.getView());
   renderControls(game.getView());
   restart.hidden = false;
-  if (desktopInput.matches) command.focus({ preventScroll: true });
+  focusControls(game.getView());
 }
 
 skipTyping.addEventListener("click", () => {
   finishTyping();
   // Knappen forsvinner; flytt tastaturfokus til et synlig spillvalg.
-  if (game.getView().type === "end") restart.focus({ preventScroll: true });
-  else if (desktopInput.matches) command.focus({ preventScroll: true });
+  if (isInput(game.getView()) || desktopInput.matches || game.getView().type === "end") focusControls(game.getView());
   else choices.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
 });
 reducedMotion.addEventListener("change", event => {
@@ -139,7 +152,7 @@ form.addEventListener("submit", event => {
   event.preventDefault();
   if (!game) return;
   const view = game.getView();
-  if (view.type === "end") return;
+  if (view.type === "end" || isInput(view)) return;
   const input = command.value.trim();
   const choice = input === "" && view.choices.length === 1 ? view.choices[0] : /^[1-9][0-9]*$/.test(input)
     ? view.choices.find(item => item.number === Number(input))

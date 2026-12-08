@@ -70,7 +70,17 @@ Tastatursnarveier i editoren:
 
 På Mac kan Command brukes i stedet for Ctrl. Under tekstredigering beholder feltene vanlig oppførsel for sletting og angre; Ctrl+S lagrer fortsatt prosjektet. Snarveier for blokker brukes ikke inne i dialogene for innstillinger og testspilling.
 
-Første versjon støtter `scene`, `check` og `end`. Tilfeldighet, inventory og achievements følger senere utvidelser av historieformatet. Editoren er en egen side i `public/editor/`; du kan utelate denne mappen når du publiserer spillet.
+Editoren støtter `start`, `input`, `scene`, `check` og `end`. Tilfeldighet, inventory og achievements følger senere utvidelser av historieformatet. Editoren er en egen side i `public/editor/`; du kan utelate denne mappen når du publiserer spillet.
+
+Kartblokkene viser tittel og ID på samme rad og høyst to linjer fra hendelsesteksten. Blokkene vokser i bredden slik at hele tittelen og ID-en får plass. Koblingspunkter, pilruter og sentrering bruker blokkens faktiske mål. «Ordne graf» tar hensyn til størrelsen; lagrede manuelle plasseringer beholdes ved tekstendringer. Hele valgteksten vises på alle piler og brytes over flere linjer. Valgene i redigeringspanelet starter sammenfoldet med tekst og en effektoversikt; trykk for å åpne redigeringsfeltene.
+
+«Variabler» i topplinjen åpner en arbeidsvisning som fyller vinduet. Velg tekst-/tallvariabler, stats eller flagg i menyen til venstre og rediger til høyre. Variabler vises først; stats og flagg er skjult til du velger dem. «Tilbake til historien» returnerer til kartet. Alle tre typene kan slettes uten bekreftelsesvindu og gjenopprettes med Angre-knappen eller Ctrl+Z utenfor tekstfeltene. Ved sletting av en stat slettes også startverdien. Referanser i hendelsene beholdes og vises som valideringsfeil; gamle effekter kan redigeres eller fjernes i blokken. Andres endringer beskyttes av samme versjonskontroll som ellers i samarbeid.
+
+Ingen variabler eller spørsmål legges inn på forhånd. Opprett variabelen, legg så til et spørsmål i en start- eller inndatablokk. Spørsmålene kommer etter hendelsesteksten, og alle må besvares før Fortsett. Tall godtar komma eller punktum. Bruk `@id` i senere tekster og `@@` for et vanlig @-tegn. Valideringen stopper testspill hvis en variabel kan mangle på en vei inn til hendelsen. Dette vurderer grafens veier konservativt, uten å bevise at betingelser utelukker en gren.
+
+Testspill bruker også hele vinduet. Startoppsettet ligger til venstre før testen starter og skjules etter «Start test», slik at historien får mest mulig plass. «Vis testoppsett» åpner det igjen for å endre startverdier eller starte en ny test. «Tilbake til historien» bevarer kartets plassering og utkastet.
+
+Nye historier får en startblokk med tom spørsmålsliste. Eldre historier endres ikke automatisk; «Legg til startblokk» i Historieinnstillinger eller blokktype «Start» setter en tom start foran den gamle og kan angres. «Blokktype» bytter mellom hendelse med valg og inndata. Behold ett valg uten tilgangskrav eller hint før konvertering til inndata, slik at veien videre og effektene bevares. Ved teststart midt i historien kan du oppgi nødvendige variabelverdier i testoppsettet.
 
 ## Samarbeid i editoren
 
@@ -88,12 +98,18 @@ Kjør `npm run dev:shared` og åpne [http://127.0.0.1:4174/editor/?shared=1](htt
 
 Bruk to nettleserfaner og velg ulike navn for å prøve oppdateringer og markeringer. Nettleserutkastet på port 4173 er et annet enn det på 4174: lagre en prosjektfil fra 4173 og åpne den på 4174 før du deler din egen historie. Vanlig `npm run dev` fortsetter å fungere for lokal redigering; den statiske serveren kjører ikke PHP og deler aldri PHP-kildekode.
 
+Pilene i kartet går rundt andre blokker med avrundede hjørner. Ruten beregnes på nytt ved flytting. Blokker som overlapper eller dekker et koblingspunkt, må flyttes fra hverandre for at pilen skal få fri vei. Kryssende koblinger kan fortsatt forekomme.
+
 ### Legge samarbeidet på folk.ntnu.no
 
-1. Last opp innholdet i `public/`, inkludert hele `editor/`, til spillets mappe. Ingen Node.js-server er nødvendig.
+1. For editoren: last opp hele `public/editor/` til `editor/` og `public/js/` til `js/` i spillets mappe, for eksempel `/web/folk/albinw/o-dag/`. Ta med alle undermapper, også `editor/server/` og `js/generated/`. Kopier `public/story/demo.json` til `story/demo.json` hvis den mangler; behold eksisterende historiefiler. Selve spillet bruker også `public/index.html` og `public/css/`. Ingen Node.js-server er nødvendig. Bare pilendringen i en ellers oppdatert editor krever `editor/graph.js` og `editor/routing.js`.
 2. Behold den eksisterende private `odag-private/database.php` ved siden av spillets mappe, for eksempel `/web/folk/albinw/odag-private/database.php` ved spillet `/web/folk/albinw/o-dag/`. API-et bruker samme felter som hostingtesten: `host`, `database`, `username`, `password`. Passord skal ikke inn i editoren eller Git.
 3. Databasebrukeren trenger **SELECT, INSERT, UPDATE og CREATE**. Kontroller med `mysql-dbadm show albinw_odag`. Bruk `mysql-dbadm editperm albinw_odag` for å sette UPDATE til Y dersom den mangler; behold de øvrige rettighetene. Se [NTNUs veiledning](https://i.ntnu.no/wiki/-/wiki/Norsk/Bruke%2BMySQL%2Bved%2BNTNU).
 4. Åpne `/o-dag/editor/` og åpne ønsket prosjektfil med «Åpne fil» først. Trykk «Samarbeid», velg navn og del prosjektet dersom fellesprosjektet er tomt. De andre kan gå direkte til `/o-dag/editor/?shared=1`. Alle bruker samme nettadresse og database.
+
+Last siden på nytt med Ctrl+Shift+R etter oppdatering. `node_modules/`, `scripts/`, `tests/` og `.local/` skal ikke lastes opp. Det lokale fellesprosjektet følger ikke med programfilene: bruk «Lagre prosjekt» lokalt og åpne filen i servereditoren før første deling.
+
+Start-/inndatablokker krever at både `editor/` (inkludert PHP-filen i `server/`) og `js/` (inkludert `generated/`) er oppdatert. Spillet trenger også oppdatert `css/game.css`. Alle som samarbeider må laste inn den nye editoren; gamle utgaver forstår ikke de nye blokktypene. Databasetabellene er uendret.
 
 API-et oppretter tabellene `odag_editor_project` og `odag_editor_presence` ved første bruk. Prosjektet ligger i én InnoDB-rad som låses kort under lagring; blokkversjonene kontrolleres før transaksjonen skrives. Markeringene bruker fire faste rader. Ved uendret prosjektrevisjon leses bare revisjonsnummeret, uten å hente eller dekode historiedokumentet, og svaret inneholder revisjonen og deltakerne. Ved endringer sendes bare berørte blokker/innstillinger med nye versjoner, inkludert slettinger. Lagringssvar bruker samme format og inkluderer eventuelle mellomliggende endringer fra andre. Første innlasting og gjenoppkobling henter hele prosjektet. Databasen leser og skriver fortsatt hele historiedokumentet ved lagring. MySQL-delen må kontrolleres på NTNU ved publisering; lokal integrasjonstest bruker samme PHP-API med SQLite.
 

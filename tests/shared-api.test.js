@@ -51,12 +51,29 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
   await request("Peter", "save", { changes: [{ key: "node:ending", version: 0, value: { node: b, position: null } }] }, 409);
   current = await request("Albin", "save", { changes: [{ key: "node:ending", version: 4, value: { node: b, position: null } }] });
   assert.equal(current.versions["node:ending"], 5);
-  const incomplete = structuredClone(current.project); incomplete.story.nodes[0].choices[0].next = ""; incomplete.story.nodes[0].text = "";
+  const incomplete = structuredClone(current.project); incomplete.story.nodes[0].next = ""; incomplete.story.nodes[0].text = "";
   current = await request("Isak", "replace", { project: incomplete, revision: current.revision });
   assert.equal(current.project.story.nodes[0].text, "");
   await request("Peter", "leave");
   assert.equal((await request("Albin", "poll", { revision: -1 })).peers.some(peer => peer.name === "Peter"), false);
   await request("Ukjent", "poll", {}, 400);
+
+  await t.test("start, inndata og variabler lagres og deles som vanlige utkast", async () => {
+    const draft = structuredClone(current.project);
+    draft.story.variables = { name: { label: "Navn", type: "text" }, count: { label: "Antall", type: "number" } };
+    draft.story.nodes[0].fields = [{ variable: "name", prompt: "Hva heter du?" }];
+    draft.story.nodes.push({ id: "question", type: "input", title: "Spørsmål", text: "Hei @name", next: "ending", fields: [{ variable: "count", prompt: "Hvor mange?" }] });
+    draft.story.nodes[0].next = "question";
+    current = await request("Albin", "replace", { revision: current.revision, project: draft });
+    const received = await request("Peter", "poll", { revision: -1 });
+    assert.deepEqual(received.project, draft);
+    const invalid = structuredClone(draft); invalid.story.variables.name.type = "html";
+    await request("Peter", "replace", { revision: current.revision, project: invalid }, 400);
+    const question = structuredClone(draft.story.nodes.at(-1)); question.fields[0].prompt = "";
+    const saved = await request("Peter", "save", { delta: true, revision: current.revision, changes: [{ key: "node:question", version: current.versions["node:question"], value: { node: question, position: null } }] });
+    assert.equal(saved.changes[0].value.node.fields[0].prompt, "");
+    current = await request("Isak", "poll", { revision: -1 });
+  });
 
   await t.test("deltasvar inneholder endringer fra andre, slettinger og nyeste verdi etter flere revisjoner", async () => {
     const since = current.revision;

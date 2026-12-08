@@ -78,9 +78,9 @@ test("tillegg får ulike ID-er, og sletting med koblinger kan angres samlet", ()
   let server = state(); const a = createSharedEditor(server, "Albin"), b = createSharedEditor(server, "Peter");
   assert.notEqual(a.add("scene"), b.add("scene"));
   server = save(a, server); b.receive(server); server = save(b, server); a.receive(server);
-  a.remove("ending"); assert.equal(node(a, "start").choices[0].next, "");
+  a.remove("ending"); assert.equal(node(a, "start").next, "");
   server = save(a, server); a.undo(); server = save(a, server);
-  assert.equal(node(a, "start").choices[0].next, "ending");
+  assert.equal(node(a, "start").next, "ending");
   assert.ok(node(a, "ending"));
 });
 
@@ -101,5 +101,5 @@ test("delta håndterer sletting, gjenoppretting og endret blokkrekkefølge", () 
   a.receive(update);
   assert.deepEqual(a.snapshot().story.nodes.map(node => node.id), ["ending", "start"]);
   assert.equal(a.snapshot().story.title, "Ny rekkefølge");
-  assert.equal(node(a, "start").choices[0].next, "ending");
+  assert.equal(node(a, "start").next, "ending");
 });
