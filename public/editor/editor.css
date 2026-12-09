@@ -39,6 +39,13 @@ input[type=checkbox] { width: 1.1rem; min-height: 0; height: 1.1rem; }
 .node-nav h2 { margin-bottom: 0.75rem; }
 #node-count, .muted, .help { color: var(--muted); }
 .help { font-size: 0.875rem; margin: 0.4rem 0 0.8rem; }
+.help-tip { display: flex; position: relative; margin: 0.35rem 0 0.6rem; }
+button.help-tip-trigger { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; min-height: 26px; padding: 0; border: 1px solid #657fa9; border-radius: 50%; background: transparent; color: var(--muted); cursor: help; }
+.help-tip-content { display: none; position: absolute; z-index: 10; top: 100%; left: 0; width: min(100%, 30rem); max-height: 50dvh; overflow: auto; padding: 0.7rem; border: 1px solid #657fa9; border-radius: 6px; background: #202b3e; color: #e4e9f2; font-size: 0.875rem; overflow-wrap: anywhere; }
+.help-tip-content p + p { margin-top: 0.65rem; }
+.help-tip:not([data-dismissed]) > .help-tip-trigger:hover + .help-tip-content,
+.help-tip:not([data-dismissed]) > .help-tip-trigger:focus + .help-tip-content,
+.help-tip:not([data-dismissed]) > .help-tip-content:hover { display: block; }
 .add-tools { display: flex; gap: 0.4rem; margin: 0.75rem 0; }
 .add-tools select { min-width: 0; font-size: 0.875rem; padding-left: 0.25rem; }
 .add-tools button { font-size: 0.875rem; }

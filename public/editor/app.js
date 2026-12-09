@@ -152,10 +152,8 @@ function field(parent, label, value, action, { type = "text", options, area = fa
     wrapper.append(error); fields.set(path, { input, error });
   }
   if (tip) {
-    input.title = tip;
-    const hint = el("span", tip, "sr-only"); hint.id = `field-tip-${fieldSequence++}`;
+    const hint = helpTip(parent, `Hjelp: ${label}`, ...[tip].flat());
     input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), hint.id].filter(Boolean).join(" "));
-    wrapper.append(hint);
   }
   return input;
 }
@@ -164,6 +162,20 @@ function group(parent, title) {
   node.append(el("legend", title)); parent.append(node); return node;
 }
 function help(parent, text) { parent.append(el("p", text, "help")); }
+function helpTip(parent, label, ...paragraphs) {
+  const wrapper = el("div", "", "help-tip");
+  const trigger = el("button", "?", "help-tip-trigger"); trigger.type = "button";
+  const content = el("div", "", "help-tip-content"); content.id = `help-tip-${fieldSequence++}`;
+  trigger.setAttribute("aria-label", label); trigger.setAttribute("aria-describedby", content.id);
+  content.setAttribute("role", "tooltip");
+  for (const text of paragraphs) content.append(el("p", text));
+  trigger.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    wrapper.dataset.dismissed = "true"; event.preventDefault(); event.stopPropagation();
+  });
+  for (const event of ["mouseenter", "focus"]) trigger.addEventListener(event, () => { delete wrapper.dataset.dismissed; });
+  wrapper.append(trigger, content); parent.append(wrapper); return content;
+}
 function story() { return editor.read().story; }
 function nodeSignature(node) { const data = story(); return JSON.stringify([node, data.variables ?? {}, data.stats, Object.keys(data.initialState.flags)]); }
 function nodeOptions() { return [["", "Velg neste blokk …"], ...story().nodes.map(node => [node.id, `${node.title || node.id} (${node.id})`])]; }
@@ -343,24 +355,24 @@ function showValidation(result, items) {
 function conditionEditor(parent, condition, update, key, path) {
   const content = el("div"); content.dataset.path = path; parent.append(content); parent = content;
   const data = story();
+  const references = [
+    ...Object.entries(data.variables ?? {}).map(([id, item]) => `@${id} (${item.label})`),
+    ...Object.entries(data.stats).map(([id, item]) => `stats.${id} (${item.label})`),
+    ...Object.keys(data.initialState.flags).map(id => `flags.${id}`),
+  ];
   const input = field(parent, "Betingelse", conditionExpression(condition), value => update(() => ({ expression: value }), key), {
     area: true, compact: true, path: `${path}/expression`,
-    tip: 'Bruk && (OG), || (ELLER), ! (IKKE) og parenteser. Sammenlign med ==, !=, <, <=, >, >= eller contains. Tekst kan stå i anførselstegn. Eksempel: (@navn == "sara" && promille < 1.0) || flags.hjulpet_venn. Stat-ID-er brukes, ikke visningsnavn. ! vurderes før sammenligning, deretter && og ||. Tekst normaliseres som før.',
+    tip: [
+      'Bruk && (OG), || (ELLER), ! (IKKE) og parenteser. Sammenlign med ==, !=, <, <=, >, >= eller contains. Tekst kan stå i anførselstegn. Stat-ID-er brukes, ikke visningsnavn. ! vurderes før sammenligning, deretter && og ||. Tekst normaliseres som før.',
+      references.length ? `Tilgjengelige felt: ${references.join(" · ")}` : "Opprett variabler, stats eller flagg under «Variabler».",
+      'contains søker etter tekst. Eksempel: @navn contains "sara" && stats.energy >= 30. Bruk punktum i desimaltall.',
+    ],
   });
   input.placeholder = '(@navn == "sara" && promille < 1.0) || flags.hjulpet_venn';
   // Old documents stay untouched until an author edits this expression.
   // Legacy validation paths still lead directly to this replacement field.
   const target = fields.get(`${path}/expression`);
   for (const suffix of ["stat", "flag", "variable", "op", "value"]) fields.set(`${path}/${suffix}`, target);
-  const references = [
-    ...Object.entries(data.variables ?? {}).map(([id, item]) => `@${id} (${item.label})`),
-    ...Object.entries(data.stats).map(([id, item]) => `stats.${id} (${item.label})`),
-    ...Object.keys(data.initialState.flags).map(id => `flags.${id}`),
-  ];
-  const available = el("details", "", "condition-references"); available.append(el("summary", "Tilgjengelige felt og syntaks"));
-  help(available, references.length ? references.join(" · ") : "Opprett variabler, stats eller flagg under «Variabler».");
-  help(available, '&& = OG · || = ELLER · ! = IKKE · contains søker etter tekst. Eksempel: @navn contains "sara" && stats.energy >= 30. Bruk punktum i desimaltall.');
-  parent.append(available);
 }
 
 function effectsEditor(parent, owner, getOwner, key) {
@@ -372,7 +384,7 @@ function effectsEditor(parent, owner, getOwner, key) {
   if (effect.score) parts.push(`Poeng ${effect.score >= 0 ? "+" : ""}${formatNumber(effect.score)}`);
   for (const [id, value] of Object.entries(effect.flags ?? {})) parts.push(`${id}: ${value ? "ja" : "nei"}`);
   details.append(el("summary", parts.length ? `Effekter: ${parts.join(", ")}` : "Effekter · ingen endringer"));
-  help(details, "Tall legges til dagens verdi. Negativt tall trekker fra. Tomme flaggvalg lar flagget være uendret.");
+  helpTip(details, "Hjelp til effekter", "Tall legges til dagens verdi. Negativt tall trekker fra. Tomme flaggvalg lar flagget være uendret.");
   function update(section, name, value) {
     editNode(node => {
       const target = getOwner(node);
@@ -452,11 +464,11 @@ function renderNode() {
     field(form, "Vis klokkeslett", node.showTime === false ? "false" : "true", value => editNode(current => {
       if (value === "true") delete current.showTime; else current.showTime = false;
     }, "showTime"), { options: [["true", "Vis tiden på denne hendelsen"], ["false", "Skjul tiden på denne hendelsen"]], path: `${form.dataset.path}/showTime` });
-    help(form, "Tom tid eller sted beholder verdien fra forrige hendelse. Skjul klokkeslett hvis tiden er irrelevant her; tidslinjen fortsetter uendret i neste hendelse.");
+    helpTip(form, "Hjelp til tid og sted", "Tom tid eller sted beholder verdien fra forrige hendelse. Skjul klokkeslett hvis tiden er irrelevant her; tidslinjen fortsetter uendret i neste hendelse.");
   }
-  if (node.type === "end") { help(form, "Her avsluttes runden. En sluttblokk har ingen videre kobling."); return; }
+  if (node.type === "end") { helpTip(form, "Hjelp til sluttblokker", "Her avsluttes runden. En sluttblokk har ingen videre kobling."); return; }
   if (node.type === "random") {
-    help(form, "Trekningen skjer automatisk og er skjult for spilleren. Resultatteksten skriver du i de neste hendelsene.");
+    helpTip(form, "Hjelp til tilfeldighet", "Trekningen skjer automatisk og er skjult for spilleren. Resultatteksten skriver du i de neste hendelsene.");
     const failure = el("p", "", "help");
     const chance = field(form, "Sannsynlighet for suksess (%)", node.probability, value => {
       editNode(current => { current.probability = value; }, "probability");
@@ -474,7 +486,7 @@ function renderNode() {
     return;
   }
   if (isInput(node)) {
-    help(form, "Spørsmålene vises etter hendelsesteksten. Spilleren må svare på alle før Fortsett. Bruk @variabel i tekst etter at den er fylt ut.");
+    helpTip(form, "Hjelp til spørsmål", "Spørsmålene vises etter hendelsesteksten. Spilleren må svare på alle før Fortsett. Bruk @variabel i tekst etter at den er fylt ut.");
     const header = el("div", "", "section-header"); header.append(el("h3", "Spørsmål til spilleren")); form.append(header);
     button(header, "Legg til spørsmål", () => {
       const variable = Object.keys(story().variables ?? {}).find(id => !node.fields.some(field => field.variable === id));
@@ -544,9 +556,9 @@ function renderNode() {
       }
       effectsEditor(box, choice, current => current.choices[index], `choices/${index}`);
     });
-    help(form, "Koble forsøket til Betingelse for krav til stats/flagg, eller Tilfeldighet for en trekning. Risikoinformasjon til spilleren er valgfritt.");
+    helpTip(form, "Hjelp til valg", "Koble forsøket til Betingelse for krav til stats/flagg, eller Tilfeldighet for en trekning. Risikoinformasjon til spilleren er valgfritt.");
   } else {
-    help(form, "Automatisk blokk: første oppfylte krav vinner. Felles effekter skjer etter at kravet er vurdert. Spilleren ser resultatteksten i neste hendelse.");
+    helpTip(form, "Hjelp til betingelsesblokker", "Automatisk blokk: første oppfylte krav vinner. Felles effekter skjer etter at kravet er vurdert. Spilleren ser resultatteksten i neste hendelse.");
     effectsEditor(form, node, current => current, "shared");
     const header = el("div", "", "section-header"); header.append(el("h3", "Utfall i prioritert rekkefølge"));
     button(header, "Legg til utfall", () => editNode(current => {
@@ -633,7 +645,7 @@ function renderVariables(reset = false) {
     item.append(content); parent.append(item); return content;
   }
   const variables = section("variables", "Variabler");
-  help(variables, "Tekst- og tallverdier som spilleren fyller inn. Bruk @id i tekst etter en start- eller inndatablokk. Skriv @@ for et vanlig @-tegn.");
+  helpTip(variables, "Hjelp til variabler", "Tekst- og tallverdier som spilleren fyller inn. Bruk @id i tekst etter en start- eller inndatablokk. Skriv @@ for et vanlig @-tegn.");
   for (const [id, variable] of Object.entries(data.variables ?? {})) {
     const box = entry(variables, "variables", id, current => [current.variables?.[id]?.label ?? id, `@${id} · ${current.variables?.[id]?.type === "number" ? "Tall" : "Tekst"}`]);
     field(box, "Visningsnavn", variable.label, value => editStory(current => { current.variables[id].label = value; }, `variables/${id}/label`));
@@ -668,7 +680,7 @@ function renderVariables(reset = false) {
     editStory(current => { current.stats[newStat] = { label: newStat, min: 0, max: 100 }; current.initialState.stats[newStat] = 0; }, "add-stat", true);
   });
   const flags = section("flags", "Flagg ved start");
-  help(flags, "Flagg husker hva spilleren har gjort. De kan brukes i tilgangskrav og betingelsesblokker.");
+  helpTip(flags, "Hjelp til flagg", "Flagg husker hva spilleren har gjort. De kan brukes i tilgangskrav og betingelsesblokker.");
   for (const [id, value] of Object.entries(data.initialState.flags)) {
     const box = entry(flags, "flags", id, current => [id, `Start: ${current.initialState.flags[id] ? "Ja" : "Nei"}`]);
     field(box, id, String(value), next => editStory(current => { current.initialState.flags[id] = next === "true"; }, `flags/${id}`), { options: [["false", "Nei"], ["true", "Ja"]], path: `/initialState/flags/${pointerKey(id)}` });
@@ -700,7 +712,7 @@ function openPlay() {
   let seed = "";
   const initialState = structuredClone(previewStory.initialState);
   field(setup, "Seed (valgfritt)", "", value => { seed = value; }, { tip: "La feltet stå tomt for en ny seed, eller skriv et heltall fra 0 til 4294967295 for å gjenskape en runde." });
-  help(setup, "Testen bruker en kopi av utkastet. Start ved begynnelsen eller ved en valgt blokk med egne startverdier. Tid og sted arves bare fra blokker du passerer i testen.");
+  helpTip(setup, "Hjelp til testspilling", "Testen bruker en kopi av utkastet. Start ved begynnelsen eller ved en valgt blokk med egne startverdier. Tid og sted arves bare fra blokker du passerer i testen.");
   field(setup, "Start test ved", nodeId, value => { nodeId = value; }, { options: nodeOptions() });
   const selectedButton = button(setup, "Bruk valgt blokk", () => {
     nodeId = selected;
