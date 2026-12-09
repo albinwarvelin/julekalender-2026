@@ -16,14 +16,17 @@ export async function editorRequest(body) {
 
 export function createCollaboration({ request = editorRequest, onState, onStatus, onPeers, onConflict = onStatus, canReceive = () => true,
   schedule = setTimeout, cancel = clearTimeout, session = crypto.randomUUID() }) {
-  let user, editor, busy = false, stopped = true, offline = false, timer, saveTimer, deferred;
+  let user, editor, busy = false, stopped = true, offline = false, timer, saveTimer, peerTimer, deferred;
   let selected = null;
   const body = (action, extra = {}) => ({ action, user, session, nodeId: selected, ...extra });
   const status = text => { if (!stopped) onStatus(text); };
   function apply(result, sent = [], force = false) {
     if (stopped) return;
     if (editor && !canReceive()) { deferred = { result, sent, force }; return; }
-    onPeers(result.peers ?? []);
+    cancel(peerTimer);
+    onPeers(result.peers ?? [], result.activity);
+    // Clear stale markers even while polling is paused for typing or dragging.
+    peerTimer = schedule(() => { peerTimer = null; onPeers([]); }, 25000);
     if (!Object.hasOwn(result, "project") && !Object.hasOwn(result, "changes")) return;
     if (!editor || force) {
       if (!result.project) throw new Error("Fellesprosjektet er ikke opprettet ennå.");
@@ -57,6 +60,7 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
   function failure(error) {
     if (stopped) return;
     offline = true;
+    cancel(peerTimer); onPeers([]);
     status(`Frakoblet · ${error.message} Nyeste versjon lastes når forbindelsen er tilbake.`);
   }
   async function poll() {
@@ -126,7 +130,7 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
         failure(error); throw error;
       } finally { busy = false; }
     },
-    stop() { stopped = true; deferred = null; cancel(timer); cancel(saveTimer); void request(body("leave")).catch(() => {}); },
+    stop() { stopped = true; deferred = null; cancel(timer); cancel(saveTimer); cancel(peerTimer); onPeers([]); void request(body("leave")).catch(() => {}); },
     pending: () => Boolean(editor?.hasChanges() || busy || deferred?.sent.length),
   };
 }

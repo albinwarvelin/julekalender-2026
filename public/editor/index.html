@@ -9,6 +9,10 @@
   <body>
     <header class="app-header">
       <div class="sr-only"><h1>Historie-editor</h1><p id="story-name">O-Dag Simulator</p></div>
+      <div id="shared-activity" hidden>
+        <button id="shared-activity-trigger" type="button" aria-label="Siste lagrede endring. Vis brukeraktivitet" aria-describedby="shared-activity-list"><span id="shared-activity-dot" class="activity-dot" aria-hidden="true"></span><span id="shared-activity-label">Venter på aktivitetsstatus</span></button>
+        <ul id="shared-activity-list" role="tooltip"></ul>
+      </div>
       <div class="toolbar" aria-label="Historieverktøy">
         <button id="collaborate">Samarbeid</button><button id="leave-shared" hidden>Til lokalt utkast</button><span id="shared-user" hidden></span>
         <button id="new-story">Ny historie</button>

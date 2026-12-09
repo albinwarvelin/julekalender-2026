@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { copyDemo, demo, inputStory, randomStory } from "./helpers.js";
 import { DRAFT_KEY, LAYOUT_VERSION, links } from "../public/editor/model.js";
 import { TODO_TEXT } from "../public/js/validation.js";
-import { entities, projectFromEntities } from "../public/editor/shared-model.js";
+import { entities, projectFromEntities, USERS } from "../public/editor/shared-model.js";
 
 // Kjører den faktiske editoren og SVG-adapteren. Dobbelens hendelser bekrefter
 // dataflyten, men sier ikke noe om native layout, fokus eller pekerruting.
@@ -1167,6 +1167,50 @@ test("samarbeid velger navn, lagrer felles, viser andres markering og bevarer lo
   assert.equal(document.activeElement, input);
   await ui.get("leave-shared").click();
   assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst").value, "Mitt lokale utkast");
+});
+
+test("aktivitetsprikken følger siste lagring og viser alle fire uten å bygge editoren på nytt", async t => {
+  const project = { format: 1, layoutVersion: LAYOUT_VERSION, story: copyDemo(), positions: {} };
+  const versions = Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1]));
+  const now = Math.floor(Date.now() / 1000);
+  let activity = [
+    { name: "Albin", lastChangedAt: now - 320, revision: 3, online: true, active: false },
+    { name: "Peter", lastChangedAt: now - 320, revision: 4, online: true, active: false },
+    { name: "Sondre", lastChangedAt: now - 90000, revision: 2, online: true, active: false },
+    { name: "Isak", lastChangedAt: 0, revision: 0, online: false, active: false },
+  ];
+  const calls = [];
+  const ui = await load(t, { api: async body => {
+    calls.push(body);
+    return { body: { ok: true, ...(body.revision < 0 ? { project, versions } : {}), revision: 4, peers: [], activity } };
+  } });
+  assert.equal(ui.get("shared-activity").hidden, true);
+  await ui.get("collaborate").click(); await ui.findButton(ui.get("user-options"), "Albin").click();
+  assert.equal(ui.get("shared-activity").hidden, false);
+  assert.equal(ui.get("shared-activity-label").textContent, "Peter · for 5 min siden", "Revisjonen avgjør rekkefølgen ved lagring i samme sekund");
+  assert.equal(ui.get("shared-activity-dot").style["--user-color"], USERS.Peter);
+  const rows = ui.get("shared-activity-list").children;
+  assert.equal(rows.length, 4);
+  Object.entries(USERS).forEach(([name, color], index) => {
+    assert.equal(rows[index].style["--user-color"], color);
+    assert.equal(rows[index].children[0].hasClass("activity-dot"), true);
+    assert.ok(rows[index].textContent.includes(name));
+  });
+  assert.match(rows[2].textContent, /Sondre · for 1 døgn siden/);
+  assert.match(rows[3].textContent, /Isak · Ingen registrerte endringer/);
+  const input = ui.findField(ui.get("node-form"), "Hendelsestekst");
+  input.focus();
+  activity = activity.map(user => user.name === "Sondre" ? { ...user, lastChangedAt: now - 30, revision: 5, active: true } : user);
+  await ui.tick(4000);
+  assert.match(ui.get("shared-activity-label").textContent, /Sondre · for \d+ sek siden/);
+  assert.equal(ui.get("shared-activity-dot").style["--user-color"], USERS.Sondre);
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst"), input);
+  assert.equal(document.activeElement, input);
+  assert.equal(calls.length, 2, "Aktivitetsstatus følger eksisterende polling");
+  await ui.tick(25000);
+  assert.ok(ui.get("shared-activity-label").textContent.includes("Sondre"), "Sist kjente endring bevares når tilstedeværelse utløper");
+  assert.match(ui.get("shared-activity-trigger").title, /Ingen oppdatert aktivitetsstatus/);
+  await ui.get("leave-shared").click(); assert.equal(ui.get("shared-activity").hidden, true);
 });
 
 test("pågående tekstkomposisjon utsetter samarbeidsmottak til teksten er ferdig", async t => {

@@ -132,6 +132,28 @@ test("etter nettbrudd forkastes usendte endringer og nyeste serverversjon lastes
   f.controller.stop();
 });
 
+test("gamle markeringer utløper lokalt og slettes straks ved nettbrudd", async () => {
+  const story = newStory(), project = { format: 1, layoutVersion: 2, story, positions: layoutGraph(story) };
+  const timers = new Map(), updates = [], calls = []; let timerId = 0, fail = false;
+  const activity = [{ name: "Peter", lastChangedAt: 1000, revision: 1, online: true, active: true }];
+  const controller = createCollaboration({ session: "albin_test_session", onState() {}, onStatus() {},
+    onPeers(peers, state) { updates.push({ peers, activity: state }); },
+    schedule(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; }, cancel(id) { timers.delete(id); },
+    async request(body) {
+      calls.push(body);
+      if (fail) throw new Error("Nettbrudd");
+      return { project, revision: 1, versions: Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1])), peers: [{ name: "Peter", nodeId: "ending" }], activity };
+    },
+  });
+  await controller.join("Albin");
+  assert.deepEqual(updates.at(-1).activity, activity);
+  await [...timers.values()].find(timer => timer.delay === 25000).fn();
+  assert.deepEqual(updates.at(-1).peers, []); assert.equal(calls.length, 1, "Utløp krever ikke et nettverkskall");
+  await controller.poll(); assert.equal(updates.at(-1).peers[0].name, "Peter");
+  fail = true; await controller.poll(); assert.deepEqual(updates.at(-1).peers, []);
+  controller.stop();
+});
+
 test("et sent svar etter at brukeren har forlatt samarbeid endrer ikke editoren", async () => {
   const f = fixture(); await f.controller.join("Albin");
   let release; f.hold(new Promise(resolve => { release = resolve; }));

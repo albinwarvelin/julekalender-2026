@@ -31,6 +31,7 @@ let previewStory;
 let nodeError;
 let collaboration = null;
 let sharedUser = null;
+let sharedActivity = [];
 let localSnapshot;
 let chosenUser;
 let selectedSignature;
@@ -803,10 +804,37 @@ function openStory(data, positions = {}, layoutVersion = LAYOUT_VERSION) {
 }
 
 function metadataSignature() { const { nodes, ...meta } = story(); return JSON.stringify(meta); }
-function showSharedPeers(peers) {
+function changeAge(timestamp) {
+  if (!timestamp) return "Ingen registrerte endringer";
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - timestamp));
+  if (seconds < 10) return "nettopp";
+  if (seconds < 60) return `for ${seconds} sek siden`;
+  if (seconds < 3600) return `for ${Math.floor(seconds / 60)} min siden`;
+  if (seconds < 86400) return `for ${Math.floor(seconds / 3600)} t siden`;
+  return `for ${Math.floor(seconds / 86400)} døgn siden`;
+}
+function showSharedPeers(peers, activity) {
   const visible = peers.filter(peer => Object.hasOwn(USERS, peer.name)).map(peer => ({ ...peer, color: USERS[peer.name] }));
   graph.showPeers(visible);
-  $("shared-user").title = visible.length ? `Pålogget: ${[sharedUser, ...visible.map(peer => peer.name)].join(", ")}` : "Ingen andre er pålogget akkurat nå";
+  $("shared-user").title = visible.length ? `Nylig aktive: ${[sharedUser, ...visible.map(peer => peer.name)].join(", ")}` : "Ingen andre er nylig aktive akkurat nå";
+  if (activity) sharedActivity = activity.filter(item => Object.hasOwn(USERS, item.name));
+  const latest = sharedActivity.filter(user => user.lastChangedAt > 0).sort((a, b) => b.revision - a.revision || b.lastChangedAt - a.lastChangedAt)[0];
+  const label = latest ? `${latest.name} · ${changeAge(latest.lastChangedAt)}` : activity ? "Ingen registrerte endringer" : "Venter på aktivitetsstatus";
+  $("shared-activity-label").textContent = label;
+  $("shared-activity-dot").style.setProperty("--user-color", latest ? USERS[latest.name] : "#78869b");
+  $("shared-activity-trigger").setAttribute("aria-label", `Siste lagrede endring: ${label}. Vis brukeraktivitet`);
+  $("shared-activity-trigger").title = activity ? "Siste lagrede endring. Hold pekeren her for å se alle fire." : "Ingen oppdatert aktivitetsstatus fra serveren. Viser sist kjente endring.";
+  const items = Object.entries(USERS).map(([name, color]) => {
+    const user = sharedActivity.find(item => item.name === name);
+    const item = el("li"); item.style.setProperty("--user-color", color);
+    const dot = el("span", "", "activity-dot"); dot.setAttribute("aria-hidden", "true");
+    item.append(dot, el("span", `${name} · ${user ? changeAge(user.lastChangedAt) : "Venter på aktivitetsstatus"}`));
+    const state = !activity || !user ? "Status ukjent" : user.active ? "Aktiv nå" : user.online ? "Inaktiv · editoren er åpen" : "Frakoblet";
+    item.title = user?.lastChangedAt
+      ? `${state} · Sist lagret endring: ${new Date(user.lastChangedAt * 1000).toLocaleString("nb-NO", { dateStyle: "short", timeStyle: "short" })}` : state;
+    return item;
+  });
+  $("shared-activity-list").replaceChildren(...items);
 }
 function receiveShared(nextEditor) {
   validationTask.cancel();
@@ -850,6 +878,7 @@ async function joinShared(name, initialize = false) {
       return;
     }
     $("shared-user").textContent = name; $("shared-user").hidden = false;
+    $("shared-activity").hidden = false;
     $("shared-user").style.setProperty("--user-color", USERS[name]);
     $("collaborate").hidden = true; $("leave-shared").hidden = false;
     $("join-dialog").close();
@@ -873,9 +902,16 @@ $("leave-shared").addEventListener("click", () => {
   if (collaboration.pending() && !confirm("Forlat samarbeidet? Endringer som ikke er lagret på serveren, blir forkastet.")) return;
   collaboration.stop(); collaboration = null; sharedUser = null;
   graph.showPeers([]); $("shared-user").hidden = true; $("leave-shared").hidden = true; $("collaborate").hidden = false;
+  $("shared-activity").hidden = true; sharedActivity = [];
   if (localSnapshot) openStory(localSnapshot.story, localSnapshot.positions);
   else openStory(newStory());
 });
+
+$("shared-activity-trigger").addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  $("shared-activity").dataset.dismissed = "true"; event.preventDefault(); event.stopPropagation();
+});
+for (const event of ["mouseenter", "focus"]) $("shared-activity-trigger").addEventListener(event, () => { delete $("shared-activity").dataset.dismissed; });
 
 $("add-node").addEventListener("click", () => attempt(() => { selected = $("new-type").value === "start" ? editor.addStart() : editor.add($("new-type").value); changed(true); graph.center(selected); }));
 $("search").addEventListener("input", () => renderOverview());

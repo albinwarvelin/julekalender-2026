@@ -59,7 +59,7 @@ function editorDatabase(): PDO {
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, PDO::ATTR_TIMEOUT => 5]);
 }
 function editorSetup(PDO $db): void {
-    try { $db->query('SELECT id FROM odag_editor_project WHERE id = 1'); return; }
+    try { $db->query("SELECT p.id FROM odag_editor_project p LEFT JOIN odag_editor_activity a ON a.name = 'Albin' WHERE p.id = 1"); return; }
     catch (PDOException $error) {
         // Only a missing table triggers setup, never a failed connection or missing rights.
         if (!in_array($error->getCode(), ['42S02', 'HY000'], true)) throw $error;
@@ -69,10 +69,26 @@ function editorSetup(PDO $db): void {
     $suffix = $mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' : '';
     $db->exec('CREATE TABLE IF NOT EXISTS odag_editor_project (id INTEGER NOT NULL PRIMARY KEY, revision INTEGER NOT NULL, document LONGTEXT NULL, versions LONGTEXT NOT NULL)' . $suffix);
     $db->exec('CREATE TABLE IF NOT EXISTS odag_editor_presence (name VARCHAR(16) NOT NULL PRIMARY KEY, session_id VARCHAR(64) NOT NULL, node_id VARCHAR(200) NULL, seen_at BIGINT NOT NULL)' . $suffix);
+    $db->exec('CREATE TABLE IF NOT EXISTS odag_editor_activity (name VARCHAR(16) NOT NULL PRIMARY KEY, changed_at BIGINT NOT NULL, changed_revision INTEGER NOT NULL)' . $suffix);
     $ignore = $mysql ? 'INSERT IGNORE' : 'INSERT OR IGNORE';
     $db->exec($ignore . " INTO odag_editor_project (id, revision, document, versions) VALUES (1, 0, NULL, '{}')");
     $insert = $db->prepare($ignore . ' INTO odag_editor_presence (name, session_id, node_id, seen_at) VALUES (?, ?, NULL, 0)');
     foreach (EDITOR_USERS as $name) $insert->execute([$name, '']);
+    $insert = $db->prepare($ignore . ' INTO odag_editor_activity (name, changed_at, changed_revision) VALUES (?, 0, 0)');
+    foreach (EDITOR_USERS as $name) $insert->execute([$name]);
+}
+function editorPresence(PDO $db, stdClass $input): array {
+    $rows = $db->query('SELECT p.name, p.session_id, p.node_id, p.seen_at, a.changed_at, a.changed_revision FROM odag_editor_presence p LEFT JOIN odag_editor_activity a ON a.name = p.name')->fetchAll(PDO::FETCH_ASSOC);
+    $now = time(); $activity = []; $peers = [];
+    foreach ($rows as $row) {
+        $online = (int)$row['seen_at'] >= $now - 25;
+        $changedAt = (int)($row['changed_at'] ?? 0);
+        // An open browser tab is not evidence that someone is still editing.
+        $active = $online && $changedAt >= $now - 120;
+        $activity[] = ['name' => $row['name'], 'online' => $online, 'active' => $active, 'lastChangedAt' => $changedAt, 'revision' => (int)($row['changed_revision'] ?? 0)];
+        if ($active && $row['session_id'] !== $input->session && $row['node_id'] !== null) $peers[] = ['name' => $row['name'], 'nodeId' => $row['node_id']];
+    }
+    return ['activity' => $activity, 'peers' => $peers];
 }
 function editorRead(PDO $db, bool $lock = false): array {
     $sql = 'SELECT revision, document, versions FROM odag_editor_project WHERE id = 1';
@@ -225,6 +241,10 @@ function editorWrite(PDO $db, stdClass $input): array {
         foreach ($keys as $key) $versions[$key] = $revision;
         $update = $db->prepare('UPDATE odag_editor_project SET revision = ?, document = ?, versions = ? WHERE id = 1');
         $update->execute([$revision, editorJson($project), editorJson((object)$versions)]);
+        if ($keys) {
+            $activity = $db->prepare('UPDATE odag_editor_activity SET changed_at = ?, changed_revision = ? WHERE name = ?');
+            $activity->execute([time(), $revision, $input->user]);
+        }
         $db->commit(); return ['revision' => $revision, 'project' => $project, 'versions' => (object)$versions];
     } catch (Throwable $error) { if ($db->inTransaction()) $db->rollBack(); throw $error; }
 }

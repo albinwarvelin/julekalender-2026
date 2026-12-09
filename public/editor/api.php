@@ -23,9 +23,7 @@ try {
     }
     $state = in_array($input->action, ['initialize', 'replace', 'save'], true) ? editorWrite($db, $input) : ($input->action === 'poll' ? editorPoll($db, $input) : []);
     if (in_array($input->action, ['poll', 'save'], true)) $state = editorResponse($state, $input);
-    $peers = $db->prepare('SELECT name, node_id AS nodeId FROM odag_editor_presence WHERE seen_at >= ? AND session_id <> ?');
-    $peers->execute([time() - 25, $input->session]);
-    echo editorJson(['ok' => true, ...$state, 'peers' => $peers->fetchAll(PDO::FETCH_ASSOC)]);
+    echo editorJson(['ok' => true, ...$state, ...editorPresence($db, $input)]);
 } catch (EditorRequestError $error) {
     http_response_code($error->status); echo editorJson(['ok' => false, 'error' => $error->getMessage()]);
 } catch (JsonException $error) {

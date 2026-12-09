@@ -32,6 +32,16 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
   const story = newStory(); const project = { format: 1, layoutVersion: 2, story, positions: layoutGraph(story) };
   assert.equal((await request("Albin", "poll", { revision: -1 })).project, null);
   let current = await request("Albin", "initialize", { project });
+  await t.test("eldre database får aktivitetsrader uten å endre prosjektet", async () => {
+    const legacy = spawnSync(php, [...phpArgs, "-r", '$db = new PDO("sqlite:" . $argv[1]); $db->exec("DROP TABLE odag_editor_activity");', database], { encoding: "utf8", windowsHide: true });
+    assert.equal(legacy.status, 0, legacy.stderr);
+    const upgraded = await request("Albin", "poll", { revision: -1 });
+    assert.equal(upgraded.revision, current.revision);
+    assert.deepEqual(upgraded.project, current.project);
+    assert.deepEqual(upgraded.versions, current.versions);
+    assert.equal(upgraded.activity.length, 4);
+    assert.ok(upgraded.activity.every(user => user.lastChangedAt === 0 && user.revision === 0));
+  });
   await request("Peter", "initialize", { project }, 409);
   const a = structuredClone(current.project.story.nodes[0]); a.text = "Albin";
   current = await request("Albin", "save", { nodeId: "start", changes: [{ key: "node:start", version: 1, value: { node: a, position: project.positions.start } }] });
@@ -40,9 +50,14 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
   assert.equal(current.project.story.nodes[0].text, "Albin");
   assert.equal(current.project.story.nodes[1].text, "Peter");
   assert.deepEqual(current.peers, [{ name: "Albin", nodeId: "start" }]);
+  assert.equal(current.activity.find(user => user.name === "Albin").revision, 2);
+  assert.equal(current.activity.find(user => user.name === "Peter").revision, 3);
+  assert.ok(current.activity.find(user => user.name === "Peter").lastChangedAt > 0);
   await request("Sondre", "save", { changes: [{ key: "node:ending", version: 3, value: { node: { ...b, text: "Skal ikke lagres" }, position: null } }, { key: "node:start", version: 1, value: { node: a, position: null } }] }, 409);
   current = await request("Isak", "poll", { revision: -1 });
   assert.equal(current.revision, 3); assert.equal(current.project.story.nodes[1].text, "Peter");
+  assert.equal(current.activity.find(user => user.name === "Sondre").lastChangedAt, 0, "Avvist lagring teller ikke som endring");
+  assert.equal(current.activity.find(user => user.name === "Isak").lastChangedAt, 0, "Nettlesersjekker teller ikke som endring");
   assert.equal(Object.hasOwn(await request("Albin", "poll", { revision: 3 }), "project"), false);
   await request("Albin", "replace", { revision: 1, project }, 409);
   await request("Albin", "save", { changes: [{ key: "node:start", version: 2, value: { node: { ...a, type: "unknown" }, position: null } }] }, 400);
@@ -55,8 +70,23 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
   current = await request("Isak", "replace", { project: incomplete, revision: current.revision });
   assert.equal(current.project.story.nodes[0].text, "");
   await request("Peter", "leave");
-  assert.equal((await request("Albin", "poll", { revision: -1 })).peers.some(peer => peer.name === "Peter"), false);
+  const afterLeave = await request("Albin", "poll", { revision: -1 });
+  assert.equal(afterLeave.peers.some(peer => peer.name === "Peter"), false);
+  assert.equal(afterLeave.activity.find(user => user.name === "Peter").online, false);
+  assert.equal(afterLeave.activity.find(user => user.name === "Peter").lastChangedAt, current.activity.find(user => user.name === "Peter").lastChangedAt);
   await request("Ukjent", "poll", {}, 400);
+
+  await t.test("åpen fane fra i går beholder endringstid, men ingen blokkmarkering", async () => {
+    const yesterday = Math.floor(Date.now() / 1000) - 86400;
+    const aged = spawnSync(php, [...phpArgs, "-r", '$db = new PDO("sqlite:" . $argv[1]); $db->prepare("UPDATE odag_editor_activity SET changed_at = ? WHERE name = ?")->execute([(int)$argv[2], "Sondre"]);', database, String(yesterday)], { encoding: "utf8", windowsHide: true });
+    assert.equal(aged.status, 0, aged.stderr);
+    await request("Sondre", "poll", { nodeId: "start", revision: current.revision });
+    const result = await request("Albin", "poll", { revision: current.revision });
+    const sondre = result.activity.find(user => user.name === "Sondre");
+    assert.equal(sondre.lastChangedAt, yesterday);
+    assert.equal(sondre.online, true); assert.equal(sondre.active, false);
+    assert.equal(result.peers.some(user => user.name === "Sondre"), false);
+  });
 
   await t.test("start, inndata og variabler lagres og deles som vanlige utkast", async () => {
     const draft = structuredClone(current.project);
@@ -144,7 +174,7 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
     const deleted = delta.changes.find(change => change.key === "node:ending");
     assert.equal(deleted.value, null);
     const unchanged = await request("Isak", "poll", { revision: delta.revision, delta: true });
-    assert.deepEqual(Object.keys(unchanged).sort(), ["ok", "peers", "revision"]);
+    assert.deepEqual(Object.keys(unchanged).sort(), ["activity", "ok", "peers", "revision"]);
     const recreated = await request("Albin", "save", { revision: delta.revision, delta: true, changes: [{ key: "node:ending", version: deleted.version, value: { node: ending, position: null } }] });
     assert.deepEqual(recreated.changes.map(change => change.key), ["node:ending"]);
     const replacement = structuredClone(project); replacement.story.nodes.reverse();
