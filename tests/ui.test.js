@@ -116,7 +116,7 @@ test("terminalen laster første scene, stats og klikkbare valg", async t => {
 for (const desktop of [true, false]) test(`inndata på ${desktop ? "PC" : "mobil"} krever svar og viser spørsmål etter historieteksten`, async t => {
   const ui = await load(t, { story: inputStory(), desktop });
   assert.equal(ui.get("command-form").hidden, true);
-  assert.match(ui.get("transcript").textContent, /Skriv starten/);
+  assert.match(ui.get("transcript").textContent, /Her begynner historien/);
   const form = ui.get("choices").children[0].children[0];
   assert.match(form.textContent, /Hva heter du/);
   const first = form.children[0].children[1], second = form.children[1].children[1];

@@ -14,6 +14,8 @@ export function randomStory() {
 }
 export function inputStory() {
   const story = newStory();
+  Object.assign(story.nodes[0], { title: "Start", text: "Her begynner historien." });
+  story.nodes[1].title = "Avslutning";
   story.variables = { name: { label: "Navn", type: "text" }, age: { label: "Alder", type: "number" } };
   story.nodes[0].fields = [{ variable: "name", prompt: "Hva heter du?" }, { variable: "age", prompt: "Hvor gammel er du?" }];
   story.nodes[1].text = "Hei @name, du er @age år. @@navn er et eksempel.";

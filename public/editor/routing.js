@@ -313,7 +313,7 @@ export function* labelConnectionSteps(routes, blocks, measure, previous = []) {
   for (const edge of routes) {
     yield;
     if (retained.has(edge)) { result.push(retained.get(edge)); continue; }
-    const lines = wrapLabel(`${edge.port ?? edge.index + 1} · ${edge.label}`);
+    const lines = wrapLabel(edge.label);
     const label = placeLinkLabel(edge.points, lines, rectangles, occupied, [], measure,
       { own: wires.get(edge), wires: routes.flatMap(other => other === edge ? [] : boxes.get(other)), blocks: padded });
     result.push({ ...edge, labelText: edge.label, lines, label });

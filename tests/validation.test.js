@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
-import { describeIssue, validateStory } from "../public/js/validation.js";
+import { describeIssue, TODO_TEXT, validateStory, validateStorySteps } from "../public/js/validation.js";
 import validateGenerated from "../public/js/generated/story-schema.js";
-import { demo, copyDemo, loopStory } from "./helpers.js";
+import { demo, copyDemo, inputStory, loopStory } from "./helpers.js";
 
 test("demoen er gyldig uten varsler", () => {
   assert.deepEqual(validateStory(demo), { valid: true, errors: [], warnings: [] });
@@ -127,6 +127,100 @@ test("automatisk løkke med mulig utgang varsles", () => {
 test("baklengs tid oppdages også gjennom hendelser uten eget klokkeslett", () => {
   const story = copyDemo(); story.nodes.find(node => node.id === "disco_party").time = "09:00";
   assert.ok(validateStory(story).warnings.some(item => item.code === "time-backwards"));
+});
+
+test("TODO-varsler peker til hver forfattertekst og forsvinner når tekstene fylles ut", () => {
+  const story = inputStory();
+  story.nodes.push({ id: "scene", type: "scene", title: TODO_TEXT, text: TODO_TEXT, choices: [
+    { id: "continue", text: TODO_TEXT, hint: TODO_TEXT, next: "ending", availableIf: { variable: "age", op: "gte", value: 18 }, unavailable: { mode: "disable", reason: TODO_TEXT } },
+  ] });
+  story.nodes[0].next = "scene";
+  story.nodes[0].fields[0].prompt = TODO_TEXT;
+  const result = validateStory(story);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.warnings.filter(item => item.code === "todo-text").map(item => item.path), [
+    "/nodes/0/fields/0/prompt", "/nodes/2/title", "/nodes/2/text", "/nodes/2/choices/0/text", "/nodes/2/choices/0/hint", "/nodes/2/choices/0/unavailable/reason",
+  ]);
+  assert.match(describeIssue(story, result.warnings[1]), /scene.*Tittel.*TODO/);
+  const filled = JSON.parse(JSON.stringify(story).replaceAll(TODO_TEXT, "Ferdig tekst"));
+  assert.equal(validateStory(filled).warnings.some(item => item.code === "todo-text"), false);
+});
+
+test("TODO vises også ved uferdige koblinger og ugyldige importerte felt", () => {
+  const story = copyDemo();
+  story.nodes[0].choices[0].next = "";
+  story.nodes[0].choices[0].text = "todo: fullfør dette valget";
+  story.nodes.push(null, { choices: [null], fields: [null] });
+  const result = validateStory(story);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some(item => item.path === "/nodes/0/choices/0/next"));
+  assert.deepEqual(result.warnings.map(item => item.path), ["/nodes/0/choices/0/text"]);
+});
+
+test("vanlig tekst og genererte ID-er uten TODO-markering gir ikke TODO-varsel", () => {
+  const story = copyDemo(); story.nodes.at(-1).id = "todo_ending";
+  story.nodes[0].choices[0].next = "todo_ending";
+  story.nodes[0].text = "En todo-liste ligger på bordet.";
+  assert.equal(validateStory(story).warnings.some(item => item.code === "todo-text"), false);
+});
+
+function timelineStory() {
+  const story = loopStory(); story.start = "start";
+  const scene = (id, time, targets) => ({ id, type: "scene", title: id, text: "Historietekst", ...(time ? { time } : {}),
+    choices: targets.map((next, index) => ({ id: `choice_${index}`, text: "Gå videre", next })) });
+  story.nodes = [scene("start", "09:00", ["early", "late"]), scene("early", "10:00", ["bridge"]),
+    scene("late", "12:00", ["bridge"]), scene("bridge", null, ["ending"]),
+    { id: "ending", type: "end", title: "Avslutning", text: "Ferdig", time: "11:00" }];
+  return story;
+}
+
+test("tidsvarselet viser overgangen og arvet tid ved sammenslåing av grener", () => {
+  const story = timelineStory(); story.nodes[2].showTime = false;
+  const result = validateStory(story), warnings = result.warnings.filter(item => item.code === "time-backwards");
+  assert.equal(result.valid, true);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].path, "/nodes/4/time");
+  assert.match(warnings[0].message, /bridge.*valg 1.*ending.*12:00 til 11:00/);
+  assert.match(warnings[0].message, /Endre klokkeslettet/);
+  // The chunked editor and synchronous export enforce the same checks.
+  const steps = validateStorySteps(story); let step;
+  do { step = steps.next(); } while (!step.done);
+  assert.deepEqual(step.value, result);
+});
+
+test("tid som står stille eller går fremover varsles ikke", () => {
+  const story = timelineStory(); story.nodes[2].time = "11:00";
+  assert.deepEqual(validateStory(story).warnings, []);
+  delete story.nodes[4].time;
+  assert.deepEqual(validateStory(story).warnings, []);
+});
+
+test("tidskontroll følger både betingelser, tilfeldigheter og inndata", () => {
+  for (const bridge of [
+    { type: "check", cases: [{ id: "yes", when: { stat: "focus", op: "gte", value: 5 }, next: "ending" }], fallback: { next: "ending" } },
+    { type: "random", probability: 30, success: { next: "ending" }, failure: { next: "ending" } },
+    { type: "input", text: "Skriv navnet ditt", fields: [{ variable: "name", prompt: "Navn?" }], next: "ending" },
+  ]) {
+    const story = timelineStory();
+    story.variables = { name: { label: "Navn", type: "text" } };
+    story.nodes[3] = { id: "bridge", title: "Mellomblokk", ...bridge };
+    const result = validateStory(story), warnings = result.warnings.filter(item => item.code === "time-backwards");
+    assert.equal(result.valid, true, JSON.stringify(result.errors));
+    assert.equal(warnings.length, bridge.type === "input" ? 1 : 2);
+    assert.ok(warnings.every(item => item.path === "/nodes/4/time" && item.message.includes("12:00 til 11:00")));
+    if (bridge.type === "check") assert.match(warnings[1].message, /Ellers/);
+    if (bridge.type === "random") assert.match(warnings[1].message, /Mislykkes/);
+  }
+});
+
+test("ulike arvede tider kontrolleres, mens løkker ikke dupliserer tidsvarsler", () => {
+  const story = timelineStory(); story.nodes[1].time = "13:00";
+  const warnings = validateStory(story).warnings.filter(item => item.code === "time-backwards");
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings.some(item => item.message.includes("13:00 til 11:00")));
+  assert.ok(warnings.some(item => item.message.includes("12:00 til 11:00")));
+  const loop = loopStory(); loop.nodes[0].time = "10:00"; loop.nodes[1].time = "09:00";
+  assert.equal(validateStory(loop).warnings.filter(item => item.code === "time-backwards").length, 1);
 });
 
 test("bare betingede valg gir varsel om mulig låst hendelse", () => {

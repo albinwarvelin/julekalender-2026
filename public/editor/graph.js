@@ -167,8 +167,11 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     if (geometryChanged) {
       layer.replaceChildren(); drawnEdges.clear(); pendingPath = null;
       const defs = svg("defs");
-      const marker = svg("marker", { id: "edge-arrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
-      marker.append(svg("polygon", { points: "0,0 10,5 0,10" })); defs.append(marker); layer.append(defs);
+      for (const [id, className] of [["edge-arrow", ""], ["edge-arrow-selected", "selected-arrow"]]) {
+        const marker = svg("marker", { id, class: className, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
+        marker.append(svg("polygon", { points: "0,0 10,5 0,10" })); defs.append(marker);
+      }
+      layer.append(defs);
     }
     const routed = cachedLinks;
     const drawn = [];
@@ -184,6 +187,8 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
       if (geometryChanged) drawn.push(points);
       const edgeClass = link.from === selected ? "selected-link" : "";
       if (view.edge.getAttribute("class") !== edgeClass) view.edge.setAttribute("class", edgeClass);
+      const marker = link.from === selected ? "url(#edge-arrow-selected)" : "url(#edge-arrow)";
+      if (view.edge.getAttribute("marker-end") !== marker) view.edge.setAttribute("marker-end", marker);
       if (view.label !== label) {
         view.text?.remove(); view.rect?.remove(); view.rect = null;
         view.edge.children[0].textContent = link.labelText;
@@ -192,6 +197,8 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
         for (const [index, line] of lines.entries()) text.append(svg("tspan", { x: label.textX, dy: index ? 16 : 0 }, line));
         layer.append(text); view.text = text; view.label = label;
       }
+      const textClass = `${label.inline ? "link-label-inline" : "link-label-side"}${edgeClass ? " selected-link" : ""}`;
+      if (view.text.getAttribute("class") !== textClass) view.text.setAttribute("class", textClass);
     }
     // Keep labels above every wire, including when only one label changed.
     if (geometryChanged) for (const view of drawnEdges.values()) { if (view.rect) layer.append(view.rect); layer.append(view.text); }
@@ -373,6 +380,8 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
             });
             outputs.push(port); world.append(port);
           }
+          const portClass = `connection-port connection-output${node.id === selected ? " selected-output" : ""}`;
+          if (port.className !== portClass) port.className = portClass;
           if (port.textContent !== link.port) port.textContent = link.port;
           const tip = `Dra for å koble «${link.label}» fra «${node.title}»`;
           if (port.title !== tip) { port.title = tip; port.setAttribute("aria-label", tip); }

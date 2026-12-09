@@ -1,4 +1,4 @@
-import { validateStory } from "../js/validation.js";
+import { TODO_TEXT, validateStory } from "../js/validation.js";
 import { createGame } from "../js/engine.js";
 import { isInput } from "../js/variables.js";
 import { formatNumber } from "../js/numbers.js";
@@ -28,8 +28,8 @@ export function newStory() {
     schemaVersion: 1, id: "new_story", version: 1, title: "Ny historie", start: "start",
     stats: {}, initialState: { stats: {}, score: 0, flags: {} },
     nodes: [
-      { id: "start", type: "start", title: "Start", text: "Skriv starten på historien her.", fields: [], next: "ending" },
-      { id: "ending", type: "end", title: "Avslutning", text: "Skriv hvordan historien slutter." },
+      { id: "start", type: "start", title: TODO_TEXT, text: TODO_TEXT, fields: [], next: "ending" },
+      { id: "ending", type: "end", title: TODO_TEXT, text: TODO_TEXT },
     ],
   };
 }
@@ -70,11 +70,11 @@ function uniqueId(story, base) {
 
 function createNode(story, type, next) {
   if (!["scene", "check", "random", "end", "input", "start"].includes(type)) throw new Error("Ukjent blokktype.");
-  const node = { id: uniqueId(story, `${type}_1`), type, title: type === "scene" ? "Ny hendelse" : type === "check" ? "Ny betingelse" : "Ny avslutning" };
-  if (isInput(node)) Object.assign(node, { title: type === "start" ? "Start" : "Nytt spørsmål", text: "Skriv hva som skjer her.", fields: [], next });
-  else if (type === "scene") Object.assign(node, { text: "Skriv hva som skjer her.", choices: [{ id: "continue", text: "Fortsett", next }] });
-  else if (type === "end") node.text = "Skriv hvordan historien avsluttes.";
-  else if (type === "random") Object.assign(node, { title: "Tilfeldig utfall", probability: 50, success: { next }, failure: { next } });
+  const node = { id: uniqueId(story, `${type}_1`), type, title: TODO_TEXT };
+  if (isInput(node)) Object.assign(node, { text: TODO_TEXT, fields: [], next });
+  else if (type === "scene") Object.assign(node, { text: TODO_TEXT, choices: [{ id: "continue", text: TODO_TEXT, next }] });
+  else if (type === "end") node.text = TODO_TEXT;
+  else if (type === "random") Object.assign(node, { probability: 50, success: { next }, failure: { next } });
   else Object.assign(node, { cases: [{ id: "outcome_1", when: defaultCondition(story), next }], fallback: { next } });
   return node;
 }
@@ -445,7 +445,7 @@ function buildLayout(story, positions, dimensions, alignmentPasses = 3) {
   const incoming = new Map(story.nodes.map(node => [node.id, []]));
   for (const edge of edges) if (incoming.has(edge.to) && depths.get(edge.from) < depths.get(edge.to)) incoming.get(edge.to).push(edge);
   function gap(edge) {
-    const textHeight = labelSize(wrapLabel(`${edge.port} · ${edge.label}`)).height;
+    const textHeight = labelSize(wrapLabel(edge.label)).height;
     const single = outgoing.get(edge.from).length === 1 && incoming.get(edge.to).length === 1;
     return textHeight + (single ? 36 : outgoing.get(edge.from).length > 1 ? 84 : 64);
   }

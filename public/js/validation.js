@@ -1,6 +1,9 @@
 import validateSchema from "./generated/story-schema.js";
 import { isInput, validateVariableSteps } from "./variables.js";
 
+export const TODO_TEXT = "TODO: skrive tekst";
+const hasTodo = value => typeof value === "string" && /\bTODO\s*:/i.test(value);
+
 export const pointerKey = value => String(value).replaceAll("~", "~0").replaceAll("/", "~1");
 const unescapeKey = value => value.replaceAll("~1", "/").replaceAll("~0", "~");
 export const fieldLabels = {
@@ -18,7 +21,7 @@ export function describeIssue(story, issue) {
   const node = parts[0] === "nodes" ? story.nodes?.[Number(parts[1])] : null;
   const context = [];
   if (node) {
-    context.push(`«${node.title || node.id}»`);
+    context.push(`«${hasTodo(node.title) ? `${node.title} (${node.id})` : node.title || node.id}»`);
     if (parts[2] === "choices") context.push(`valg ${Number(parts[3]) + 1}`);
     if (parts[2] === "cases") context.push(`utfall ${Number(parts[3]) + 1}`);
     if (parts[2] === "fallback") context.push("Ellers");
@@ -88,18 +91,39 @@ export function validateStory(story) {
 // The editor can pause between steps. Export, gameplay and server-side tools
 // drain this same validator synchronously, so both paths enforce identical rules.
 export function* validateStorySteps(story) {
+  // Drafts can contain unfinished connections or malformed imported fields.
+  // Still report authoring markers alongside schema errors, without assuming
+  // the rest of the document is valid. Yield per block as in the graph checks.
+  const warnings = [];
+  const checkTodo = (value, path) => {
+    if (hasTodo(value)) warnings.push({ code: "todo-text", path, message: "TODO: skrive tekst. Erstatt TODO-markeringen med ferdig tekst." });
+  };
+  for (const [index, node] of (Array.isArray(story?.nodes) ? story.nodes : []).entries()) {
+    yield;
+    const path = `/nodes/${index}`;
+    checkTodo(node?.title, `${path}/title`);
+    checkTodo(node?.text, `${path}/text`);
+    for (const [choiceIndex, choice] of (Array.isArray(node?.choices) ? node.choices : []).entries()) {
+      const choicePath = `${path}/choices/${choiceIndex}`;
+      checkTodo(choice?.text, `${choicePath}/text`);
+      checkTodo(choice?.hint, `${choicePath}/hint`);
+      checkTodo(choice?.unavailable?.reason, `${choicePath}/unavailable/reason`);
+    }
+    for (const [fieldIndex, field] of (Array.isArray(node?.fields) ? node.fields : []).entries()) {
+      checkTodo(field?.prompt, `${path}/fields/${fieldIndex}/prompt`);
+    }
+  }
   if (!validateSchema(story)) {
     return {
       valid: false,
       errors: validateSchema.errors.map(error => ({
         code: "schema", path: error.keyword === "required" ? `${error.instancePath}/${pointerKey(error.params.missingProperty)}` : error.instancePath || "/", message: schemaMessage(error, story),
       })),
-      warnings: [],
+      warnings,
     };
   }
 
   const errors = [];
-  const warnings = [];
   const issue = (list, code, path, message) => list.push({ code, path, message });
   const nodes = new Map();
   const paths = new Map();
@@ -247,16 +271,25 @@ export function* validateStorySteps(story) {
   const timeline = [{ id: story.start, time: null }];
   while (timeline.length) {
     yield;
-    const { id, time } = timeline.pop();
+    const { id, time: inheritedTime } = timeline.pop();
+    const node = nodes.get(id);
+    const time = node.time ?? inheritedTime;
     const key = JSON.stringify([id, time]);
     if (timedStates.has(key)) continue;
     timedStates.add(key);
-    const node = nodes.get(id);
-    if (node.time && time && node.time < time && !backwards.has(id)) {
-      backwards.add(id);
-      issue(warnings, "time-backwards", `${paths.get(id)}/time`, `Klokken kan gå bakover fra ${time} til ${node.time}.`);
+    for (const [index, edge] of outgoing.get(id).entries()) {
+      const target = nodes.get(edge.next);
+      const warningKey = JSON.stringify([edge.path, time]);
+      if (target.time && time && target.time < time && !backwards.has(warningKey)) {
+        backwards.add(warningKey);
+        const via = node.type === "scene" ? `, valg ${index + 1}`
+          : node.type === "check" ? index === node.cases.length ? ", Ellers" : `, utfall ${index + 1}`
+          : node.type === "random" ? index === 0 ? ", Lykkes" : ", Mislykkes" : "";
+        issue(warnings, "time-backwards", `${paths.get(target.id)}/time`,
+          `Overgangen fra «${node.title}» (${id})${via} til «${target.title}» (${target.id}) kan flytte klokken bakover fra ${time} til ${target.time}. Endre klokkeslettet i målblokken eller koblingen fra forrige blokk.`);
+      }
+      timeline.push({ id: edge.next, time });
     }
-    for (const edge of outgoing.get(id)) timeline.push({ id: edge.next, time: node.time ?? time });
   }
   return { valid: errors.length === 0, errors, warnings };
 }

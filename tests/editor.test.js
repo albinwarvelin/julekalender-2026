@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { copyDemo, demo, loopStory, randomStory } from "./helpers.js";
-import { validateStory } from "../public/js/validation.js";
+import { TODO_TEXT, validateStory } from "../public/js/validation.js";
 import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, GRID_SIZE, layoutGraph, LAYOUT_VERSION, links, newStory, nodeDimensions, parseStory, readDraft, saveDraft, snapPosition, startPreview } from "../public/editor/model.js";
 
 test("målrettet redigering deler uendret tilstand og holder lesninger og angrehistorikk skrivebeskyttet", t => {
@@ -43,6 +43,33 @@ test("en ny historie er gyldig og kan spilles til avslutning uten demoens innhol
   game.submit({ nodeId: view.nodeId, revision: view.revision, values: {} });
   assert.equal(game.getView().type, "end");
   assert.deepEqual(data.stats, {});
+});
+
+test("nye blokker får TODO i forfattertekst uten å endre ID-er eller valgfrie felt", () => {
+  const editor = createEditor(demo);
+  for (const type of ["scene", "check", "random", "end", "input", "start"]) {
+    const id = editor.add(type), node = editor.read().story.nodes.find(item => item.id === id);
+    assert.match(id, /^[a-z][a-z0-9_]*$/);
+    assert.equal(node.title, TODO_TEXT);
+    if (["scene", "end", "input", "start"].includes(type)) assert.equal(node.text, TODO_TEXT);
+    if (type === "scene") assert.equal(node.choices[0].text, TODO_TEXT);
+    if (["input", "start"].includes(type)) assert.deepEqual(node.fields, []);
+    assert.equal(Object.hasOwn(node, "time"), false);
+    assert.equal(Object.hasOwn(node, "location"), false);
+  }
+  assert.deepEqual(editor.read().story.nodes.slice(0, demo.nodes.length), demo.nodes);
+  for (const node of newStory().nodes) {
+    assert.equal(node.title, TODO_TEXT); assert.equal(node.text, TODO_TEXT);
+  }
+});
+
+test("TODO-markeringer bevares i utkast og eksport og stopper ikke testspill", () => {
+  const story = newStory();
+  assert.equal(validateStory(story).warnings.filter(item => item.code === "todo-text").length, 4);
+  const draft = readDraft(exportProject({ story, positions: {} }));
+  assert.deepEqual(draft.story, story);
+  assert.deepEqual(parseStory(exportStory(story)), story);
+  assert.equal(startPreview(story).getView().text, TODO_TEXT);
 });
 
 test("tilfeldighetsblokker opprettes, kobles, kopieres, omdøpes og slettes med angre", () => {
@@ -231,7 +258,8 @@ test("oppsettet går ovenfra og ned og samler sideveier under den lengste veien"
   for (const { from, to } of links(demo)) {
     assert.ok(positions[to].y > positions[from].y + 108, `${from} skal ligge over ${to}`);
   }
-  assert.equal(positions.friend_helped.y, positions.break_taken.y);
+  // Branches need different heights when their arrow texts wrap differently.
+  assert.ok(positions.departure.y > Math.max(positions.friend_helped.y, positions.break_taken.y) + 108);
   assert.notEqual(positions.friend_helped.x, positions.break_taken.x);
   const loop = layoutGraph(loopStory());
   assert.ok(loop.done.y > loop.room.y);

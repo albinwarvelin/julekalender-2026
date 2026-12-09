@@ -1,4 +1,4 @@
-import { describeIssue, pointerKey, validateStory, validateStorySteps } from "../js/validation.js";
+import { describeIssue, pointerKey, TODO_TEXT, validateStory, validateStorySteps } from "../js/validation.js";
 import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, layoutGraph, LAYOUT_VERSION, links, newStory, parseStory, readDraft, saveDraft, startPreview } from "./model.js";
 import { createGraph } from "./graph.js";
 import { initPanels } from "./panels.js";
@@ -478,7 +478,7 @@ function renderNode() {
     button(header, "Legg til spørsmål", () => {
       const variable = Object.keys(story().variables ?? {}).find(id => !node.fields.some(field => field.variable === id));
       if (!variable) { openVariables(); $("variables-error").textContent = "Opprett en variabel først. Gå så tilbake og legg til spørsmålet."; return; }
-      editNode(current => { current.fields.push({ variable, prompt: "Skriv svaret her." }); }, "add-field", true);
+      editNode(current => { current.fields.push({ variable, prompt: TODO_TEXT }); }, "add-field", true);
     });
     node.fields.forEach((item, index) => {
       const box = group(form, `Spørsmål ${index + 1}`); box.dataset.path = `${form.dataset.path}/fields/${index}`;
@@ -493,7 +493,7 @@ function renderNode() {
   if (node.type === "scene") {
     const header = el("div", "", "section-header"); header.append(el("h3", "Spillerens valg"));
     button(header, "Legg til valg", () => editNode(current => {
-      current.choices.push({ id: localId(current.choices, "choice"), text: "Nytt valg", next: "" });
+      current.choices.push({ id: localId(current.choices, "choice"), text: TODO_TEXT, next: "" });
     }, "add-choice", true)); form.append(header);
     node.choices.forEach((choice, index) => {
       const box = el("details", "", "choice-editor"), summary = el("summary");
@@ -523,7 +523,7 @@ function renderNode() {
       if (randomTarget || choice.showProbability) field(box, "Informasjon om risiko", choice.showProbability ? "probability" : choice.hint ? "hint" : "none", value => editNode(current => {
         const item = current.choices[index];
         if (value === "probability") item.showProbability = true; else delete item.showProbability;
-        if (value === "hint") item.hint ??= "Dette kan gå galt."; else delete item.hint;
+        if (value === "hint") item.hint ??= TODO_TEXT; else delete item.hint;
       }, `choices/${index}/risk`, true), { options: [["none", "Ingen informasjon"], ["hint", "Eget hint"], ["probability", "Vis sannsynlighet for suksess"]], path: `${box.dataset.path}/showProbability` });
       if ((!randomTarget && !choice.showProbability) || (choice.hint && !choice.showProbability)) field(box, "Risikohint (valgfritt)", choice.hint ?? "", value => editNode(current => {
         if (value) current.choices[index].hint = value; else delete current.choices[index].hint;
@@ -531,7 +531,7 @@ function renderNode() {
       field(box, "Tilgang til valget", choice.availableIf ? "required" : "always", value => editNode(current => {
         const item = current.choices[index];
         if (value === "always") { delete item.availableIf; delete item.unavailable; }
-        else { item.availableIf = defaultCondition(data); item.unavailable = { mode: "disable", reason: "Kravet er ikke oppfylt." }; }
+        else { item.availableIf = defaultCondition(data); item.unavailable = { mode: "disable", reason: TODO_TEXT }; }
       }, `choices/${index}/requirement`, true), { options: [["always", "Kan alltid forsøkes"], ["required", "Krever en stat, et flagg eller en variabel"]] });
       if (choice.availableIf) {
         conditionEditor(box, choice.availableIf, (fn, key, rebuild) => editNode(current => {

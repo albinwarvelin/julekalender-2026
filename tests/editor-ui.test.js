@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { copyDemo, demo, inputStory, randomStory } from "./helpers.js";
-import { DRAFT_KEY, LAYOUT_VERSION } from "../public/editor/model.js";
+import { DRAFT_KEY, LAYOUT_VERSION, links } from "../public/editor/model.js";
+import { TODO_TEXT } from "../public/js/validation.js";
 import { entities, projectFromEntities } from "../public/editor/shared-model.js";
 
 // Kjører den faktiske editoren og SVG-adapteren. Dobbelens hendelser bekrefter
@@ -184,10 +185,11 @@ test("kartet viser tittel og ID i én rad, tekstutdrag og hele tekstene på alle
   assert.equal(node.children[1].className, "node-preview"); assert.equal(node.children[1].textContent, data.nodes[0].text);
   const labels = world.querySelector("svg").children.filter(item => item.tagName === "text");
   assert.equal(labels.length, data.nodes.reduce((sum, item) => sum + (item.choices?.length ?? (item.cases ? item.cases.length + 1 : 0)), 0));
-  assert.equal(labels[0].children.map(item => item.textContent).join(" "), `1 · ${data.nodes[0].choices[0].text}`);
+  assert.equal(labels[0].children.map(item => item.textContent).join(" "), data.nodes[0].choices[0].text);
   assert.ok(labels[0].children.length > 1);
-  assert.ok(labels.some(label => label.textContent.includes("1 · Energi ≥ 40")));
-  assert.ok(labels.some(label => label.textContent.includes("E · Ellers")));
+  assert.ok(labels.some(label => label.textContent === "Energi ≥ 40"));
+  assert.ok(labels.some(label => label.textContent === "Ellers"));
+  assert.deepEqual(world.children.filter(item => item.hasClass("connection-output") && item.dataset.nodeId === data.start).map(item => item.textContent), ["1", "2"]);
   assert.equal(world.querySelector("svg").children.filter(item => item.hasClass("link-label-anchor") || item.hasClass("link-label-leader")).length, 0);
   const masks = world.querySelector("svg").children.filter(item => item.hasClass("link-label-bg"));
   assert.equal(masks.length, labels.filter(item => item.hasClass("link-label-inline")).length);
@@ -195,6 +197,30 @@ test("kartet viser tittel og ID i én rad, tekstutdrag og hele tekstene på alle
   const departures = world.querySelector("svg").children.filter(item => item.tagName === "path" && item.children[0]?.textContent === "Gjør deg klar til neste fest");
   const ends = departures.map(item => item.attributes.d.match(/-?\d+(?:\.\d+)?/g).map(Number).at(-2));
   assert.equal(new Set(ends).size, departures.length, "Piler til samme blokk får separate ankomster");
+});
+
+test("valg av blokk markerer bare utgående piler, tekster og koblingspunkter uten å bygge grafen på nytt", async t => {
+  const ui = await load(t), world = ui.get("graph-world"), layer = world.querySelector("svg"), edges = links(demo);
+  const paths = () => layer.children.filter(item => item.tagName === "path" && !item.hasClass("crossing-gap"));
+  const texts = () => layer.children.filter(item => item.tagName === "text");
+  const originalPaths = paths(), originalTexts = texts();
+  const checkSelection = id => {
+    assert.equal(paths().length, edges.length);
+    for (const [index, edge] of edges.entries()) {
+      const selected = edge.from === id;
+      assert.equal(paths()[index].hasClass("selected-link"), selected);
+      assert.equal(paths()[index].getAttribute("marker-end"), selected ? "url(#edge-arrow-selected)" : "url(#edge-arrow)");
+      assert.equal(texts()[index].hasClass("selected-link"), selected);
+    }
+    for (const node of world.children.filter(item => item.hasClass("graph-node"))) assert.equal(node.hasClass("selected"), node.dataset.nodeId === id);
+    for (const port of world.children.filter(item => item.hasClass("connection-output"))) assert.equal(port.hasClass("selected-output"), port.dataset.nodeId === id);
+    assert.deepEqual(paths(), originalPaths); assert.deepEqual(texts(), originalTexts);
+    assert.deepEqual(ui.data(), demo);
+  };
+  checkSelection(demo.start);
+  await ui.chooseNode("departure"); checkSelection("departure");
+  await ui.chooseNode("shortcut_check"); checkSelection("shortcut_check");
+  await ui.chooseNode("end_home"); checkSelection("end_home");
 });
 
 test("parametere starter kompakt, oppsummerer verdier og bevarer åpne rader ved angre", async t => {
@@ -396,6 +422,7 @@ test("betingelseseditoren velger tekst- og tallvariabler og tegner forståelig p
   const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
   ui.get("new-type").value = "check"; await ui.get("add-node").click();
   const checkId = ui.data().nodes.at(-1).id;
+  await ui.input(ui.get("node-form"), "Tittel", "Navnesjekk");
   assert.equal(ui.findField(ui.get("node-form"), "Krav til").value, "variable:name");
   await ui.input(ui.get("node-form"), "Verdi", "sara");
   assert.match(ui.get("graph-world").textContent, /@name inneholder «sara»/);
@@ -442,6 +469,7 @@ test("tilfeldighet redigeres, tegnes og testspilles med skjult trekning og seed 
   await ui.get("close-play").click();
   await ui.chooseNode("departure");
   await ui.input(ui.get("node-form"), "Informasjon om risiko", "hint", "change");
+  assert.equal(ui.findField(ui.get("node-form"), "Risikohint (valgfritt)").value, TODO_TEXT);
   await ui.input(ui.get("node-form"), "Risikohint (valgfritt)", "Kanskje det går bra");
   await ui.input(ui.get("node-form"), "Informasjon om risiko", "none", "change");
   const choice = ui.data().nodes.find(node => node.id === "departure").choices[0];
@@ -536,6 +564,8 @@ test("opprett variabel, bytt til inndata, skriv spørsmål og testspill med obli
   await ui.get("close-variables").click();
   await ui.input(ui.get("node-form"), "Blokktype", "input", "change");
   await ui.findButton(ui.get("node-form"), "Legg til spørsmål").click();
+  assert.equal(ui.findField(ui.get("node-form"), "Spørsmål").value, TODO_TEXT);
+  await ui.flush(); assert.match(ui.get("issues").textContent, /spørsmål 1 → Spørsmål.*TODO/);
   await ui.input(ui.get("node-form"), "Spørsmål", "Hva heter du?");
   assert.equal(ui.data().nodes[0].next, "ending");
   await ui.get("play").click(); await ui.findButton(ui.get("play-setup"), "Start test").click();
@@ -929,6 +959,43 @@ test("klikk på koblingsfeil velger riktig blokk og fokuserer neste-blokk-feltet
   assert.match(input.parentElement.textContent, /tegn en kobling/);
   await ui.input(ui.get("node-form"), "Neste blokk", "end_home", "change"); await ui.flush();
   assert.match(ui.get("validation-summary").textContent, /gyldig/);
+});
+
+test("TODO-varsler åpner riktig valgfelt og fjernes når teksten skrives ferdig", async t => {
+  const ui = await load(t);
+  ui.get("new-type").value = "scene"; await ui.get("add-node").click();
+  await ui.flush();
+  const id = ui.data().nodes.at(-1).id;
+  assert.equal(ui.findField(ui.get("node-form"), "Tittel").value, TODO_TEXT);
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst").value, TODO_TEXT);
+  const issue = ui.get("issues").children.find(item => item.textContent.includes("Tekst på valget"));
+  assert.match(issue.textContent, /Varsel.*TODO/);
+  await ui.chooseNode(demo.start); await issue.click();
+  const input = document.activeElement, box = input.closest(".choice-editor");
+  assert.equal(input.value, TODO_TEXT); assert.equal(box.open, true);
+  await ui.input(box, "Tekst på valget", "Gå videre");
+  assert.equal(ui.get("issues").children.some(item => item.textContent.includes("Tekst på valget")), false);
+  assert.equal(ui.data().nodes.find(item => item.id === id).choices[0].text, "Gå videre");
+  await ui.findButton(ui.get("node-form"), "Legg til valg").click();
+  await ui.flush();
+  assert.match(ui.get("issues").textContent, /Velg en gyldig neste blokk/);
+  const newIssue = ui.get("issues").children.find(item => item.textContent.includes("valg 2 → Tekst på valget"));
+  assert.match(newIssue.textContent, /Varsel.*TODO/);
+  await newIssue.click();
+  assert.equal(document.activeElement.value, TODO_TEXT);
+  assert.equal(document.activeElement.closest(".choice-editor").open, true);
+});
+
+test("tidsvarsel åpner klokkeslettet som må rettes og forsvinner etter retting", async t => {
+  const data = copyDemo(); data.nodes.find(node => node.id === "disco_party").time = "09:00";
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  const issue = ui.get("issues").children.find(item => item.textContent.includes("klokken bakover"));
+  assert.match(issue.textContent, /Overgangen fra.*valg 1/);
+  await issue.click();
+  assert.equal(document.activeElement, ui.findField(ui.get("node-form"), "Klokkeslett"));
+  assert.equal(document.activeElement.value, "09:00");
+  await ui.input(ui.get("node-form"), "Klokkeslett", "11:00");
+  assert.equal(ui.get("issues").textContent.includes("klokken bakover"), false);
 });
 
 test("feil i stats åpner Variabler, utvider seksjonen og markerer feltet som må rettes", async t => {
