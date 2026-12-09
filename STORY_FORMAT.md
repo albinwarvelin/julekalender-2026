@@ -99,7 +99,21 @@ Alle andre blokker må ha videre koblinger. En manglende kobling er en feil, ikk
 
 ## Betingelser og effekter
 
-Betingelser kan sjekke stats, flagg og egendefinerte variabler:
+Betingelser kan kombinere stats, flagg og egendefinerte variabler. Nye krav bruker én uttrykksstreng, både i `check.cases[].when` og valgenes `availableIf`:
+
+```json
+{ "expression": "(@navn == \"sara\" && promille < 1.0) || (@navn == \"peter\" && energy != 100)" }
+```
+
+Uttrykk har `&&` (OG), `||` (ELLER), `!` (IKKE), parenteser og sammenligningene `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`. Prioritet: parenteser, `!`, sammenligning, `&&`, `||`. `contains` støtter tekst; `<`, `<=`, `>` og `>=` krever tall; likhet og ulikhet krever samme datatype på begge sider. Det er ingen implisitt konvertering mellom tekst, tall og boolske verdier. `flags.helped_friend` alene er et boolsk krav. Tekstlikhet og `contains` bruker samme normalisering som eldre tekstkrav nedenfor.
+
+Variabler refereres med `@id`, stats med `stats.id`, flagg med `flags.id`. Stats og flagg kan bruke bare ID hvis navnet er entydig. ID-er er stabile; visningsnavn er ikke aliaser. Høyresiden kan ha tall med punktum (og eventuelt eksponent), `true`, `false`, JSON-tekststrenger i doble anførselstegn eller referanser med eksplisitt prefiks. Et enkelt ord uten prefiks på høyresiden er en tekstverdi, slik at `@navn == sara` også er gyldig. Mellomrom, komma, ampersand, parenteser og andre operatorer i en tekstverdi må stå i anførselstegn. Uttrykket er ren data som tolkes av en egen parser; funksjonskall, JavaScript-kode og aritmetikk støttes ikke. Maksimal lengde er 4096 tegn, med grenser for antall tokens og nøstingsdybde. Syntaks- og referansefeil rapporteres med linje og kolonne.
+
+Uferdige uttrykksstrenger kan lagres i prosjektfiler og PHP-API-et. Klientens validering stopper testspill og historieeksport inntil uttrykkene er gyldige. Alle refererte variabler må være garantert utfylt på alle nåbare veier inn til hendelsen; kortslutning i uttrykket brukes ikke til å omgå denne kontrollen. Parsetrær lagres ikke i JSON eller databasen. Spillmotoren tolker hvert uttrykk én gang ved opprettelse av en runde.
+
+Formatversjonen er fortsatt 1, med støtte for det eldre kravformatet under. Eldre krav leses og spilles uten omskriving; nye klient- og serverfiler må være installert før `{ "expression": ... }` brukes i samarbeid. Ingen databaseendring kreves. Ved redigering viser editoren en tilsvarende uttrykksstreng, men erstatter ikke det lagrede kravet før teksten endres. Migrering av et eldre tekstkrav utvider alle OG-/ELLER-ledd til fullstendige sammenligninger og negerer hele uttrykket ved `ne`/`not_contains`.
+
+Eksempler på eldre krav som fortsatt støttes:
 
 ```json
 { "stat": "energy", "op": "gte", "value": 40 }
@@ -109,7 +123,7 @@ Betingelser kan sjekke stats, flagg og egendefinerte variabler:
 { "flag": "helped_friend", "op": "eq", "value": true }
 ```
 
-Stats støtter `eq`, `ne`, `gt`, `gte`, `lt` og `lte`. Flagg er boolske og støtter `eq` og `ne`. Referanser til ukjente stats, flagg eller variabler er feil. Betingelser er data, og skal ikke kjøres som JavaScript-uttrykk. Sammensatte betingelser kan innføres når historien trenger dem; demoen trenger bare én test om gangen.
+Stats støtter `eq`, `ne`, `gt`, `gte`, `lt` og `lte`. Flagg er boolske og støtter `eq` og `ne`. Referanser til ukjente stats, flagg eller variabler er feil. Betingelser er data, og skal ikke kjøres som JavaScript-uttrykk. Et krav tester én stat, ett flagg eller én variabel. Tekstkrav kan kombinere flere sammenligningsverdier som beskrevet under.
 
 Eksempel på en tekstvariabel i et krav:
 
@@ -118,6 +132,10 @@ Eksempel på en tekstvariabel i et krav:
 ```
 
 Tekstvariabler støtter `contains` (inneholder), `not_contains` (inneholder ikke), `eq` (er lik) og `ne` (er ikke lik). Begge sider normaliseres til Unicode NFC, små bokstaver med norsk språkregel, ett mellomrom mellom ord og ingen innledende/avsluttende mellomrom. «SARA   Marie» inneholder dermed «sara marie». `contains` søker etter en delstreng, ikke bare hele ord. Æ, ø, å og andre bokstaver med diakritiske tegn beholdes som egne bokstaver. Normaliseringen endrer bare sammenligningen; spillerens opprinnelige bruk av store/små bokstaver og mellomrom beholdes i lagret verdi og tekstvisning. Sammenligningsteksten er en bokstavelig verdi; `@` i den tolkes ikke som variabelinnsetting. Tom eller blank sammenligningstekst er ugyldig.
+
+I `value` for tekstkrav betyr komma ELLER og `&` betyr OG. OG har høyere prioritet: `"sara&hansen,peter"` betyr `(sara OG hansen) ELLER peter`. `contains` og `eq` krever at alle ledd i minst én kommaseparert gruppe treffer. Hvert ledd normaliseres separat. `contains` sjekker delstrenger uavhengig av rekkefølge; `eq` sammenligner hele variabelverdien med hvert ledd. `not_contains` og `ne` negerer hele dette uttrykket. Dermed utelukker `not_contains` med `"sara&hansen"` kombinasjonen, mens `"sara,hansen"` utelukker hvert av navnene. Parenteser på kartet viser grupperingen; parenteser i «Verdi» er vanlig tekst og har ingen operatorbetydning.
+
+Et bokstavelig komma skrives `\,` i editoren og `\\,` i JSON; et bokstavelig ampersand skrives `\&` i editoren og `\\&` i JSON. En bokstavelig omvendt skråstrek skrives `\\` i editoren og `\\\\` i JSON; andre omvendte skråstreker beholdes. Eksempel: `"value": "Olsen\\, Sara,Peter"` matcher «Olsen, Sara» eller «Peter». Tomme ledd, også etter avsluttende komma eller `&`, er ugyldige ved testspill og historieeksport, men kan lagres som utkast. Tekst uten skilletegn eller spesielle escape-sekvenser beholder samme sammenligning som før.
 
 Tallvariabler støtter samme operatorer som stats, og sammenlignes med full beregningspresisjon. `value` må være et tall for tallvariabler og tekst for tekstvariabler. Eksempel: `{ "variable": "age", "op": "gte", "value": 20 }`. Samme betingelsesformat brukes i `check.cases[].when` og i valgenes `availableIf`. Variabelen må være garantert utfylt før betingelsen på alle nåbare veier, også gjennom løkker og tilfeldige grener. Ellers gir valideringen en feil ved «Krav til» som peker på den manglende veien.
 

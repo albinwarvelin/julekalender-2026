@@ -19,6 +19,12 @@ function editorMap(mixed $value, bool $flags = false): void {
 }
 function editorCondition(mixed $value): void {
     if (!$value instanceof stdClass) throw new EditorRequestError('Et krav har feil format.');
+    if (property_exists($value, 'expression')) {
+        editorKeys($value, ['expression']);
+        // Drafts may contain syntax errors; the client validates before play.
+        if (!is_string($value->expression) || strlen($value->expression) > 16384) throw new EditorRequestError('Betingelsen må være tekst på høyst 4096 tegn.');
+        return;
+    }
     if (property_exists($value, 'variable')) {
         editorKeys($value, ['variable', 'op', 'value']);
         $text = is_string($value->value ?? null);

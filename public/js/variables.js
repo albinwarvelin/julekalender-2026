@@ -1,7 +1,8 @@
 import { formatNumber } from "./numbers.js";
+import { conditionVariables } from "./conditions.js";
+export { normalizeText, textConditionGroups } from "./conditions.js";
 
 export const isInput = node => node.type === "start" || node.type === "input";
-export const normalizeText = value => value.normalize("NFC").toLocaleLowerCase("nb-NO").replace(/\s+/gu, " ").trim();
 const references = () => /@@|@([a-z][a-z0-9_]*)/g;
 export function variableReferences(text) {
   return [...String(text ?? "").matchAll(references())].filter(match => match[1]).map(match => match[1]);
@@ -75,8 +76,12 @@ export function* validateVariableSteps(story, { nodes, outgoing, reachable, reve
     }
     for (const [index, field] of (node.fields ?? []).entries()) texts.push([`fields/${index}/prompt`, field.prompt]);
     const references = texts.flatMap(([field, text]) => [...new Set(variableReferences(text))].map(name => [field, name]));
-    for (const [index, choice] of (node.choices ?? []).entries()) if (choice.availableIf?.variable) references.push([`choices/${index}/availableIf/variable`, choice.availableIf.variable]);
-    for (const [index, outcome] of (node.cases ?? []).entries()) if (outcome.when.variable) references.push([`cases/${index}/when/variable`, outcome.when.variable]);
+    for (const [index, choice] of (node.choices ?? []).entries()) if (choice.availableIf) {
+      for (const name of conditionVariables(choice.availableIf, story)) references.push([`choices/${index}/availableIf/${Object.hasOwn(choice.availableIf, "expression") ? "expression" : "variable"}`, name]);
+    }
+    for (const [index, outcome] of (node.cases ?? []).entries()) {
+      for (const name of conditionVariables(outcome.when, story)) references.push([`cases/${index}/when/${Object.hasOwn(outcome.when, "expression") ? "expression" : "variable"}`, name]);
+    }
     for (const [field, name] of references) {
       if (!Object.hasOwn(definitions, name)) issue("unknown-variable", `${path}/${field}`, `Ukjent variabel @${name}. Opprett den under «Variabler», eller rett navnet.`);
       else if (reachable.has(node.id) && !available.get(node.id).has(name)) {

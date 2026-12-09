@@ -1,5 +1,6 @@
 import validateSchema from "./generated/story-schema.js";
-import { isInput, validateVariableSteps } from "./variables.js";
+import { isInput, textConditionGroups, validateVariableSteps } from "./variables.js";
+import { compileExpression } from "./conditions.js";
 
 export const TODO_TEXT = "TODO: skrive tekst";
 const hasTodo = value => typeof value === "string" && /\bTODO\s*:/i.test(value);
@@ -13,7 +14,7 @@ export const fieldLabels = {
   min: "Nedre grense", max: "Øvre grense", value: "Verdi", op: "Sammenligning",
   version: "Innholdsversjon", description: "Beskrivelse", score: "Poeng", availableIf: "Tilgangskrav", when: "Krav",
   fields: "Spørsmål til spilleren", variable: "Variabel", prompt: "Spørsmål", type: "Type",
-  probability: "Sannsynlighet for suksess (%)", showProbability: "Informasjon om risiko", success: "Lykkes", failure: "Mislykkes",
+  probability: "Sannsynlighet for suksess (%)", showProbability: "Informasjon om risiko", success: "Lykkes", failure: "Mislykkes", expression: "Betingelse",
 };
 
 export function describeIssue(story, issue) {
@@ -57,6 +58,7 @@ function schemaMessage(error, story) {
     case "minItems": return error.instancePath.endsWith("/choices") ? "Legg til minst ett valg med knappen «Legg til valg»." : error.instancePath.endsWith("/cases") ? "Legg til minst ett utfall med knappen «Legg til utfall»." : error.instancePath.endsWith("/fields") ? "Legg til minst ett spørsmål med knappen «Legg til spørsmål»." : `Listen må ha minst ${params.limit} element.`;
     case "minimum": return `Verdien må være minst ${params.limit}.`;
     case "maximum": return `Verdien kan være høyst ${params.limit}.`;
+    case "maxLength": return `Teksten kan være høyst ${params.limit} tegn.`;
     case "const": return `Verdien må være «${params.allowedValue}».`;
     case "enum": return `Tillatte verdier: ${params.allowedValues.join(", ")}.`;
     case "oneOf": return "Verdien må passe én av de tillatte blokk- eller betingelsestypene.";
@@ -116,7 +118,7 @@ export function* validateStorySteps(story) {
   if (!validateSchema(story)) {
     return {
       valid: false,
-      errors: validateSchema.errors.map(error => ({
+      errors: validateSchema.errors.filter(error => error.keyword !== "if").map(error => ({
         code: "schema", path: error.keyword === "required" ? `${error.instancePath}/${pointerKey(error.params.missingProperty)}` : error.instancePath || "/", message: schemaMessage(error, story),
       })),
       warnings,
@@ -156,18 +158,26 @@ export function* validateStorySteps(story) {
 
   function checkCondition(condition, path) {
     if (!condition) return;
+    if (Object.hasOwn(condition, "expression")) {
+      try { compileExpression(condition.expression, story); }
+      catch (error) { issue(errors, error.code ?? "condition-expression", `${path}/expression`, error.message); }
+      return;
+    }
     if (Object.hasOwn(condition, "variable")) {
       const definition = Object.hasOwn(story.variables ?? {}, condition.variable) ? story.variables[condition.variable] : null;
-      if (!definition) { issue(errors, "unknown-variable", `${path}/variable`, `Betingelsen viser til ukjent variabel @${condition.variable}. Velg en eksisterende variabel i «Krav til».`); return; }
+      if (!definition) { issue(errors, "unknown-variable", `${path}/variable`, `Betingelsen viser til ukjent variabel @${condition.variable}. Rett variabel-ID-en i betingelsen.`); return; }
       const text = definition.type === "text", operators = text ? ["eq", "ne", "contains", "not_contains"] : ["eq", "ne", "gt", "gte", "lt", "lte"];
       if (typeof condition.value !== (text ? "string" : "number")) issue(errors, "condition-value-type", `${path}/value`, `@${condition.variable} er en ${text ? "tekstvariabel. Skriv tekst" : "tallvariabel. Skriv et tall"} i «Verdi».`);
+      if (text && typeof condition.value === "string" && textConditionGroups(condition.value).some(group => group.some(value => !value))) {
+        issue(errors, "condition-empty-value", `${path}/value`, "Skriv en verdi på hver side av komma og &. Fjern ekstra skilletegn eller fyll inn den manglende verdien. Skriv \\, eller \\& når tegnet er del av teksten.");
+      }
       if (!operators.includes(condition.op)) issue(errors, "condition-operator", `${path}/op`, `Velg en ${text ? "tekstsammenligning, som «Inneholder»" : "tallsammenligning, som «Minst (≥)»"}, for @${condition.variable}.`);
       return;
     }
     const stat = Object.hasOwn(condition, "stat");
     const name = stat ? condition.stat : condition.flag;
     if (!Object.hasOwn(stat ? story.stats : story.initialState.flags, name)) {
-      issue(errors, stat ? "unknown-stat" : "unknown-flag", `${path}/${stat ? "stat" : "flag"}`, `Betingelsen viser til ukjent ${stat ? "stat" : "flagg"} «${name}». Velg en eksisterende stat eller et flagg i «Krav til».`);
+      issue(errors, stat ? "unknown-stat" : "unknown-flag", `${path}/${stat ? "stat" : "flag"}`, `Betingelsen viser til ukjent ${stat ? "stat" : "flagg"} «${name}». Rett referansen i betingelsen; bruk ID-en fra listen over tilgjengelige felt.`);
     }
   }
   function checkEffects(effects, path) {

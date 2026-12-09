@@ -1,7 +1,8 @@
 import { validateStory } from "./validation.js";
-import { inputValues, interpolate, isInput, normalizeText } from "./variables.js";
+import { inputValues, interpolate, isInput, normalizeText, textConditionGroups } from "./variables.js";
 import { formatNumber } from "./numbers.js";
 import { createSeed, drawRandom } from "./random.js";
+import { compileExpression } from "./conditions.js";
 
 const MAX_AUTOMATIC_STEPS = 100;
 
@@ -13,14 +14,20 @@ export class GameError extends Error {
   }
 }
 
-function meets(condition, state) {
+function meetsLegacy(condition, state) {
   if (!condition) return true;
   let actual = Object.hasOwn(condition, "stat") ? state.stats[condition.stat] : state.flags[condition.flag];
-  let expected = condition.value;
+  const expected = condition.value;
   if (Object.hasOwn(condition, "variable")) {
     if (!Object.hasOwn(state.variables, condition.variable)) throw new GameError("unset-variable", `Variabelen @${condition.variable} mangler en verdi.`);
     actual = state.variables[condition.variable];
-    if (typeof actual === "string") { actual = normalizeText(actual); expected = normalizeText(expected); }
+    if (typeof actual === "string") {
+      actual = normalizeText(actual);
+      const groups = textConditionGroups(expected);
+      const substring = condition.op === "contains" || condition.op === "not_contains";
+      const matched = groups.some(values => values.every(value => substring ? actual.includes(normalizeText(value)) : actual === normalizeText(value)));
+      return condition.op === "ne" || condition.op === "not_contains" ? !matched : matched;
+    }
   }
   switch (condition.op) {
     case "eq": return actual === expected;
@@ -45,6 +52,13 @@ export function createGame(input, { seed } = {}) {
   }
   const story = structuredClone(input);
   const nodes = new Map(story.nodes.map(node => [node.id, node]));
+  const expressions = new Map();
+  for (const node of story.nodes) {
+    for (const condition of [...(node.cases ?? []).map(item => item.when), ...(node.choices ?? []).map(item => item.availableIf)]) {
+      if (condition && Object.hasOwn(condition, "expression")) expressions.set(condition, compileExpression(condition.expression, story));
+    }
+  }
+  const meets = (condition, state) => expressions.has(condition) ? expressions.get(condition).evaluate(state) : meetsLegacy(condition, state);
   seed = createSeed(seed);
 
   function apply(state, effects) {

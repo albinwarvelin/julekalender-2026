@@ -261,22 +261,21 @@ test("betingelsesendringer gjenbruker blokker og ruter; bare Ordne graf flytter 
   const pathData = () => layer.children.filter(node => node.tagName === "path" && !node.hasClass("crossing-gap")).map(node => node.attributes.d);
   const initialPaths = pathData();
   for (const value of ["S", "Sa", "Sar", "Sara Hansen"]) {
-    await ui.input(ui.get("node-form"), "Verdi", value);
+    await ui.input(ui.get("node-form"), "Betingelse", `@name contains ${JSON.stringify(value)}`);
     assert.ok(world.children.filter(node => node.hasClass("graph-node")).every((node, index) => node === blocks[index]));
     assert.ok(ui.get("node-list").children.every((node, index) => node === listItems[index]));
     assert.deepEqual(pathData(), initialPaths, "Sammenligningstekst skal ikke beregne andre pilruter");
     assert.deepEqual(JSON.parse(ui.storage.get(DRAFT_KEY)).positions, positions);
   }
-  assert.match(world.textContent, /@name inneholder «Sara Hansen»/);
-  await ui.input(ui.get("node-form"), "Krav til", "stat:energy", "change");
-  await ui.input(ui.get("node-form"), "Verdi", "55");
+  assert.match(world.textContent, /@name contains "Sara Hansen"/);
+  await ui.input(ui.get("node-form"), "Betingelse", "stats.energy >= 55");
   assert.deepEqual(pathData(), initialPaths);
-  await ui.input(ui.get("node-form"), "Krav til", "variable:name", "change");
+  await ui.input(ui.get("node-form"), "Betingelse", '@name contains "sara"');
   const paths = layer.children.filter(node => node.tagName === "path");
   await ui.chooseNode("departure");
   assert.ok(layer.children.filter(node => node.tagName === "path").every((node, index) => node === paths[index]), "Bytte av valgt blokk skal bare endre markering");
   await ui.chooseNode("shortcut_check");
-  await ui.input(ui.get("node-form"), "Verdi", "Et langt navn med mange mellomnavn som trenger mer plass på pilen. ".repeat(5));
+  await ui.input(ui.get("node-form"), "Betingelse", `@name contains ${JSON.stringify("Et langt navn med mange mellomnavn som trenger mer plass på pilen. ".repeat(5))}`);
   assert.deepEqual(JSON.parse(ui.storage.get(DRAFT_KEY)).positions, positions);
   await ui.get("arrange").click();
   assert.ok(JSON.parse(ui.storage.get(DRAFT_KEY)).positions.shortcut_success.y > positions.shortcut_success.y);
@@ -417,28 +416,29 @@ test("menyvalg og blokkbytte bruker siste tekst uten å vente på skrivepausen",
   assert.equal(JSON.parse(await ui.downloaded[0].text()).story.nodes[0].text, text.value);
 });
 
-test("betingelseseditoren velger tekst- og tallvariabler og tegner forståelig piltekst", async t => {
+test("betingelseseditoren skriver sammensatte uttrykk og fokuserer syntaksfeil", async t => {
   const data = inputStory();
   const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
   ui.get("new-type").value = "check"; await ui.get("add-node").click();
   const checkId = ui.data().nodes.at(-1).id;
   await ui.input(ui.get("node-form"), "Tittel", "Navnesjekk");
-  assert.equal(ui.findField(ui.get("node-form"), "Krav til").value, "variable:name");
-  await ui.input(ui.get("node-form"), "Verdi", "sara");
-  assert.match(ui.get("graph-world").textContent, /@name inneholder «sara»/);
-  await ui.input(ui.get("node-form"), "Krav til", "variable:age", "change");
-  assert.equal(ui.findField(ui.get("node-form"), "Verdi").type, "number");
-  await ui.input(ui.get("node-form"), "Verdi", "20.125");
-  assert.match(ui.get("graph-world").textContent, /@age ≥ 20,13/);
-  await ui.input(ui.get("node-form"), "Krav til", "variable:name", "change");
-  await ui.input(ui.get("node-form"), "Verdi", "sara");
-  await ui.input(ui.get("node-form"), "Sammenligning", "not_contains", "change");
+  assert.equal(ui.findField(ui.get("node-form"), "Betingelse").value, "");
+  const expression = '(@name == sara && @age > 20.125) || !(@name contains "peter")';
+  await ui.input(ui.get("node-form"), "Betingelse", expression);
+  const wire = ui.get("graph-world").querySelector("svg").children.find(item => item.tagName === "text" && item.textContent.includes("@name"));
+  assert.equal(wire.children.map(item => item.textContent).join(" "), expression);
+  await ui.input(ui.get("node-form"), "Betingelse", "@name ==");
+  const error = ui.get("issues").children.find(item => item.textContent.includes("Skriv en verdi etter sammenligningen"));
+  await error.click();
+  assert.equal(document.activeElement, ui.findField(ui.get("node-form"), "Betingelse"));
+  assert.equal(document.activeElement.attributes["aria-invalid"], "true");
+  await ui.input(ui.get("node-form"), "Betingelse", expression);
   await ui.chooseNode("start");
   await ui.input(ui.get("node-form"), "Neste blokk", checkId, "change");
   await ui.flush(); assert.equal(ui.get("validation-summary").textContent, "Historien er gyldig · 0 varsler");
   await ui.get("export").click();
   const exported = JSON.parse(await ui.downloaded[0].text());
-  assert.deepEqual(exported.nodes.at(-1).cases[0].when, { variable: "name", op: "not_contains", value: "sara" });
+  assert.deepEqual(exported.nodes.at(-1).cases[0].when, { expression });
 });
 
 test("tilfeldighet redigeres, tegnes og testspilles med skjult trekning og seed på slutten", async t => {
@@ -595,11 +595,11 @@ test("betingelser og felles effekter redigeres med vanlige felt", async t => {
   const ui = await load(t); await ui.chooseNode("shortcut_check");
   const form = ui.get("node-form");
   await ui.input(form, "Energi: endring", "-15");
-  await ui.input(form, "Verdi", "60");
+  await ui.input(form, "Betingelse", "stats.energy >= 60");
   await ui.flush();
   const node = ui.data().nodes[4];
   assert.equal(node.effects.stats.energy, -15);
-  assert.equal(node.cases[0].when.value, 60);
+  assert.deepEqual(node.cases[0].when, { expression: "stats.energy >= 60" });
   assert.equal(node.fallback.next, "shortcut_failure");
 });
 

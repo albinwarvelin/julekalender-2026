@@ -315,8 +315,8 @@ test("en ny blokk dekker ikke en lagret plassering", () => {
 });
 
 test("standardkrav kan bruke stat eller flagg", () => {
-  assert.deepEqual(defaultCondition(demo), { stat: "energy", op: "gte", value: 0 });
-  assert.deepEqual(defaultCondition({ stats: {}, initialState: { flags: { visited: false } } }), { flag: "visited", op: "eq", value: true });
+  assert.deepEqual(defaultCondition(demo), { expression: "stats.energy >= 0" });
+  assert.deepEqual(defaultCondition({ stats: {}, initialState: { flags: { visited: false } } }), { expression: "flags.visited" });
 });
 
 test("nye og kopierte blokker følger prikkene, også utenfor det opprinnelige kartet", () => {

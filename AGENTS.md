@@ -20,6 +20,7 @@
 
 ## Testing og tilbakemelding
 
+- Ikke gjør visuell nettleserkontroll.
 - Kjør relevante tester og enkle funksjonssjekker selv etter endringer. Test spesielt at berørte valg, overganger og effekter fungerer som forventet.
 - Bruk målrettede tester for spillmotoren og validering av historien. Unngå omfattende testoppsett uten et konkret behov.
 - Oppsummer kort hva som er endret, hva som er testet, og eventuelle kjente problemer eller uavklarte valg. Ikke påstå at noe er testet hvis det ikke er det.

@@ -1,6 +1,6 @@
 import { TODO_TEXT, validateStory } from "../js/validation.js";
 import { createGame } from "../js/engine.js";
-import { isInput } from "../js/variables.js";
+import { isInput, textConditionGroups } from "../js/variables.js";
 import { formatNumber } from "../js/numbers.js";
 import { orderLayers } from "./layout.js";
 import { labelSize, routeConnections, routingScore, wrapLabel } from "./routing.js";
@@ -45,10 +45,20 @@ export function links(story) {
 }
 
 function conditionLabel(story, condition) {
+  if (Object.hasOwn(condition, "expression")) return condition.expression || "Betingelse mangler";
   if (Object.hasOwn(condition, "variable")) {
     if (typeof condition.value === "string") {
       const operator = { eq: "er lik", ne: "er ikke lik", contains: "inneholder", not_contains: "inneholder ikke" }[condition.op] ?? condition.op;
-      return `@${condition.variable} ${operator} «${condition.value}»`;
+      const groups = textConditionGroups(condition.value);
+      const negative = condition.op === "ne" || condition.op === "not_contains";
+      const conjunction = groups.some(values => values.length > 1);
+      const labels = groups.map(values => {
+        const text = values.map(value => `«${value}»`).join(" og ");
+        return values.length > 1 && groups.length > 1 ? `(${text})` : text;
+      });
+      if (negative && conjunction) return `IKKE (@${condition.variable} ${condition.op === "ne" ? "er lik" : "inneholder"} ${labels.join(" eller ")})`;
+      if (negative && groups.length > 1) return `@${condition.variable} ${condition.op === "ne" ? "er ikke lik noen av" : "inneholder ingen av"} ${labels.join(", ")}`;
+      return `@${condition.variable} ${operator} ${labels.join(" eller ")}`;
     }
     const operator = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" }[condition.op] ?? condition.op;
     return `@${condition.variable} ${operator} ${formatNumber(condition.value)}`;
@@ -281,13 +291,13 @@ export function createEditor(input, positions = {}, { idSuffix = "", history = t
 
 export function defaultCondition(story) {
   const stat = Object.keys(story.stats)[0];
-  if (stat) return { stat, op: "gte", value: story.stats[stat].min };
+  if (stat) return { expression: `stats.${stat} >= ${story.stats[stat].min}` };
   const flag = Object.keys(story.initialState.flags)[0];
   if (!flag) {
     const variable = Object.keys(story.variables ?? {})[0];
-    if (variable) return { variable, op: story.variables[variable].type === "text" ? "contains" : "gte", value: story.variables[variable].type === "text" ? "" : 0 };
+    if (variable) return { expression: story.variables[variable].type === "text" ? "" : `@${variable} >= 0` };
   }
-  return { flag: flag ?? "missing_flag", op: "eq", value: true };
+  return { expression: flag ? `flags.${flag}` : "" };
 }
 
 export function parseStory(text) {
@@ -345,6 +355,7 @@ export function readDraft(text) {
       if (item.unavailable) item.unavailable.reason = "Utkast";
       const condition = item.when ?? item.availableIf;
       if (condition && typeof condition.value === "string") condition.value = "Utkast";
+      if (condition && typeof condition.expression === "string") condition.expression = "true";
     }
     if (node.fallback) node.fallback.next = "draft";
     if (isInput(node)) {

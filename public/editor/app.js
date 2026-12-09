@@ -9,6 +9,7 @@ import { isInput } from "../js/variables.js";
 import { renderInputForm } from "../js/input-form.js";
 import { renderSeed } from "../js/seed-view.js";
 import { createBackgroundTask } from "./background.js";
+import { conditionExpression } from "../js/conditions.js";
 
 const $ = id => document.getElementById(id);
 const types = { scene: "Hendelse", check: "Betingelse", random: "Tilfeldighet", end: "Slutt", start: "Start", input: "Inndata" };
@@ -342,24 +343,24 @@ function showValidation(result, items) {
 function conditionEditor(parent, condition, update, key, path) {
   const content = el("div"); content.dataset.path = path; parent.append(content); parent = content;
   const data = story();
-  const kind = Object.hasOwn(condition, "stat") ? "stat" : Object.hasOwn(condition, "variable") ? "variable" : "flag";
-  const isNumber = kind === "stat" || (kind === "variable" && data.variables?.[condition.variable]?.type === "number");
-  const isText = kind === "variable" && !isNumber;
-  const targets = [...Object.entries(data.stats).map(([id, stat]) => [`stat:${id}`, stat.label]),
-    ...Object.keys(data.initialState.flags).map(id => [`flag:${id}`, `Flagg: ${id}`]),
-    ...Object.entries(data.variables ?? {}).map(([id, variable]) => [`variable:${id}`, `Variabel: ${variable.label} (@${id})`])];
-  if (!targets.length) help(parent, "Legg til en stat, et flagg eller en variabel under «Variabler» for å definere dette kravet.");
-  field(parent, "Krav til", `${kind}:${condition[kind]}`, value => {
-    const [kind, name] = value.split(":");
-    const text = kind === "variable" && data.variables[name].type === "text";
-    update(() => ({ [kind]: name, op: text ? "contains" : kind === "flag" ? "eq" : "gte", value: text ? "" : kind === "flag" ? true : kind === "stat" ? data.stats[name].min : 0 }), key, true);
-  }, { options: targets, path: `${path}/${kind}` });
-  field(parent, "Sammenligning", condition.op, value => update(current => ({ ...current, op: value }), key), {
-    options: isNumber ? [["gte", "Minst (≥)"], ["gt", "Større enn (>)"], ["lte", "Høyst (≤)"], ["lt", "Mindre enn (<)"], ["eq", "Lik (=)"], ["ne", "Ulik (≠)"]]
-      : isText ? [["contains", "Inneholder"], ["not_contains", "Inneholder ikke"], ["eq", "Er lik"], ["ne", "Er ikke lik"]] : [["eq", "Er"], ["ne", "Er ikke"]],
+  const input = field(parent, "Betingelse", conditionExpression(condition), value => update(() => ({ expression: value }), key), {
+    area: true, compact: true, path: `${path}/expression`,
+    tip: 'Bruk && (OG), || (ELLER), ! (IKKE) og parenteser. Sammenlign med ==, !=, <, <=, >, >= eller contains. Tekst kan stå i anførselstegn. Eksempel: (@navn == "sara" && promille < 1.0) || flags.hjulpet_venn. Stat-ID-er brukes, ikke visningsnavn. ! vurderes før sammenligning, deretter && og ||. Tekst normaliseres som før.',
   });
-  field(parent, kind === "flag" ? "Flaggverdi" : "Verdi", condition.value, value => update(current => ({ ...current, value: kind === "flag" ? value === "true" : value }), key),
-    isNumber ? { type: "number" } : isText ? { tip: "Tekst sammenlignes uten forskjell på store og små bokstaver. Unicode og ekstra mellomrom normaliseres; spillerens tekst beholdes til visning. Æ, ø og å er egne bokstaver." } : { options: [["true", "Ja"], ["false", "Nei"]] });
+  input.placeholder = '(@navn == "sara" && promille < 1.0) || flags.hjulpet_venn';
+  // Old documents stay untouched until an author edits this expression.
+  // Legacy validation paths still lead directly to this replacement field.
+  const target = fields.get(`${path}/expression`);
+  for (const suffix of ["stat", "flag", "variable", "op", "value"]) fields.set(`${path}/${suffix}`, target);
+  const references = [
+    ...Object.entries(data.variables ?? {}).map(([id, item]) => `@${id} (${item.label})`),
+    ...Object.entries(data.stats).map(([id, item]) => `stats.${id} (${item.label})`),
+    ...Object.keys(data.initialState.flags).map(id => `flags.${id}`),
+  ];
+  const available = el("details", "", "condition-references"); available.append(el("summary", "Tilgjengelige felt og syntaks"));
+  help(available, references.length ? references.join(" · ") : "Opprett variabler, stats eller flagg under «Variabler».");
+  help(available, '&& = OG · || = ELLER · ! = IKKE · contains søker etter tekst. Eksempel: @navn contains "sara" && stats.energy >= 30. Bruk punktum i desimaltall.');
+  parent.append(available);
 }
 
 function effectsEditor(parent, owner, getOwner, key) {

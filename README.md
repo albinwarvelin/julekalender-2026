@@ -78,7 +78,19 @@ Editoren støtter `start`, `input`, `scene`, `check`, `random` og `end`. Invento
 
 For tilfeldige utfall: velg «Tilfeldighet» som ny blokktype, eller «Legg inn tilfeldighet» under et valg. Sett suksessprosenten og koble «Lykkes» og «Mislykkes» til ønskede hendelser. Restprosenten beregnes automatisk. Blokken har ingen spillertekst og trekningen skjer uten mellomskjerm. På valget styrer «Informasjon om risiko» om spilleren får ingen informasjon, et eget hint eller automatisk prosentvisning. Skriv resultatteksten i hendelsene etter trekningen. Felles effekter gjelder begge utfall; hvert utfall kan også ha egne effekter.
 
-I betingelser og tilgangskrav kan «Krav til» også være en variabel. Velg for eksempel «Variabel: Navn (@name)», «Inneholder» og skriv `sara` i «Verdi». Tekstsammenligningen normaliserer Unicode, store/små bokstaver og ekstra mellomrom på begge sider, mens spillerens tekst beholdes til visning. Tekst støtter også «Inneholder ikke», «Er lik» og «Er ikke lik». Tallvariabler får samme sammenligninger som stats. En variabel som ikke er garantert utfylt før kravet, gir en feltfeil og stopper testspill.
+I betingelsesblokker og tilgangskrav skriver du hele kravet i «Betingelse». Kombiner tekstvariabler, tallvariabler, stats og flagg med `&&` (OG), `||` (ELLER), `!` (IKKE) og parenteser. Eksempel for historien O-dag:
+
+```text
+(@navn == "sara" && promille < 1.0) || (@navn == "peter" && energy != 100)
+```
+
+Bruk `==`, `!=`, `<`, `<=`, `>` og `>=` for sammenligning. `@navn contains "sara"` søker etter en delstreng; `!(@navn contains "sara" || @navn contains "peter")` utelukker begge navnene. Tekst normaliseres til Unicode NFC, små bokstaver og enkle mellomrom som før; tall sammenlignes med full presisjon. Punktum brukes i desimaltall. Enkle tekstord kan stå uten anførselstegn, mens tekst med mellomrom eller skilletegn må stå i doble anførselstegn. Komma og `&` inne i slike tekststrenger er bokstavelige tegn.
+
+«Tilgjengelige felt og syntaks» viser ID-ene som kan brukes. Variabler skrives `@id`, stats `stats.id` og flagg `flags.id`. Stat- og flagg-ID-er kan også stå uten prefiks hvis ID-en er entydig. Bruk ID-en, ikke visningsnavnet: stat «Energi» heter `energy` i den vedlagte historien. Et flagg kan stå alene, som `flags.helped_friend`, eller negeres med `!flags.helped_friend`. Prioriteten er parenteser, `!`, sammenligning, `&&`, deretter `||`.
+
+Feil viser linje og kolonne i uttrykket, og kan klikkes for å åpne riktig felt. Variabler må fortsatt være garantert utfylt på alle veier inn til hendelsen, også hvis et deluttrykk kan kortsluttes. Uferdige uttrykk kan lagres lokalt og i samarbeid, mens feil stopper testspill og historieeksport. Uttrykk tolkes av en avgrenset parser; de kjøres ikke som JavaScript. Hvert uttrykk kan være høyst 4096 tegn og tolkes én gang ved spillstart.
+
+Eldre krav beholdes uendret når en historie åpnes. De vises som tilsvarende uttrykk i redigeringsfeltet, og først ved redigering lagres `{ "expression": "..." }`. De eldre tekstlistene med komma og `&` beholder sin betydning i gamle krav; det nye uttrykksfeltet bruker `||` og `&&`. Før nye uttrykk deles må alle oppdatere `public/editor/` (også `server/store.php`) til `/web/folk/albinw/o-dag/editor/` og `public/js/` (også nye `conditions.js` og `generated/story-schema.js`) til `/web/folk/albinw/o-dag/js/`. Last editoren på nytt med Ctrl+Shift+R. Ingen databasemigrasjon eller automatisk omskriving av fellesprosjektet er nødvendig.
 
 Ved redigering gjenbrukes kartblokker, pilruter og blokklisterader, også når hendelsestekst eller tittel endres. En endret valgtekst eller betingelse får ny tekstplassering mens de andre etikettene beholder plassen sin. Flytting, endret blokkstørrelse og nye koblinger beregner nye pilruter. «Ordne graf» vurderer fortsatt hele oppsettet med gjeldende tekstlengder. Forhåndsvisning av en ny kobling oppdaterer bare sin egen linje, høyst én gang per skjermbilde.
 

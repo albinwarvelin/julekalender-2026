@@ -196,7 +196,18 @@
       }
     },
     "condition": {
-      "oneOf": [
+      "type": "object",
+      "if": { "required": ["expression"] },
+      "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["expression"],
+          "properties": {
+            "expression": { "$ref": "#/$defs/text" }
+          }
+      },
+      "else": {
+        "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
@@ -259,7 +270,8 @@
             "value": { "anyOf": [{ "$ref": "#/$defs/text" }, { "type": "number" }] }
           }
         }
-      ]
+        ]
+      }
     },
     "choice": {
       "type": "object",

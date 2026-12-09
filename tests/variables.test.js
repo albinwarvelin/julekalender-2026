@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { newStory, createEditor, defaultCondition, exportProject, links, readDraft, startPreview } from "../public/editor/model.js";
 import { createGame } from "../public/js/engine.js";
 import { validateStory } from "../public/js/validation.js";
-import { interpolate, normalizeText, variableReferences } from "../public/js/variables.js";
+import { interpolate, normalizeText, textConditionGroups, variableReferences } from "../public/js/variables.js";
 import { inputStory } from "./helpers.js";
 
 function conditionalStory(condition = { variable: "name", op: "contains", value: "sara" }) {
@@ -13,6 +13,24 @@ function conditionalStory(condition = { variable: "name", op: "contains", value:
     { id: "name_check", type: "check", title: "Navnesjekk", cases: [{ id: "match", when: condition, next: "matched" }], fallback: { next: "ending" } });
   return story;
 }
+
+test("kommaseparerte tekstverdier bevarer mellomrom, bokstavelige kommaer og andre tegn", () => {
+  assert.deepEqual(textConditionGroups(" Sara, Peter , Isak "), [["Sara"], ["Peter"], ["Isak"]]);
+  assert.deepEqual(textConditionGroups(String.raw`Olsen\, Sara, Peter`), [["Olsen, Sara"], ["Peter"]]);
+  assert.deepEqual(textConditionGroups(String.raw`a\\,b\c,et "navn"`), [["a\\"], ["b\\c"], ['et "navn"']]);
+  assert.deepEqual(textConditionGroups("sara,,peter,"), [["sara"], [""], ["peter"], [""]]);
+  assert.deepEqual(textConditionGroups(String.raw`sara & hansen,peter & a\&b`), [["sara", "hansen"], ["peter", "a&b"]]);
+});
+
+test("tomme alternativer gir feltfeil, mens uferdige lister kan lagres som utkast", () => {
+  for (const value of [",sara", "sara,", "sara,  ,peter", ",,,", "sara&", "&sara", "sara&&hansen", "sara,&hansen"]) {
+    const story = conditionalStory({ variable: "name", op: "contains", value });
+    const result = validateStory(story);
+    assert.ok(result.errors.some(issue => issue.code === "condition-empty-value" && issue.path.endsWith("/when/value")));
+    assert.throws(() => createGame(story), { code: "invalid-story" });
+    assert.deepEqual(readDraft(exportProject(createEditor(story).snapshot())).story, story);
+  }
+});
 
 test("tekstbetingelser normaliserer begge sider og bevarer spillerens tekst", () => {
   for (const [op, expected, name, matches] of [
@@ -28,6 +46,97 @@ test("tekstbetingelser normaliserer begge sider og bevarer spillerens tekst", ()
     assert.match(game.getView().text, new RegExp(name));
   }
   assert.equal(normalizeText("  ÆØÅ\tSARA\nMarie  "), "æøå sara marie");
+});
+
+test("navnelister bruker ELLER på positive krav og utelukker alle på negative krav", () => {
+  for (const [op, value, name, matches] of [
+    ["contains", "sara, PETER , Isak", "Anne PETER Hansen", true],
+    ["contains", "sara,peter,isak", "Sondre", false],
+    ["eq", "sara, åse, Peter", "A\u030ASe", true],
+    ["eq", " sara marie ,peter", "SARA   Marie", true],
+    ["eq", "sara,peter,isak", "Anne Sara", false],
+    ["not_contains", "sara,peter,isak", "Anne Sara Hansen", false],
+    ["not_contains", "sara,peter,isak", "Sondre", true],
+    ["ne", "sara,peter,isak", "Peter", false],
+    ["ne", "sara,peter,isak", "Sondre", true],
+    ["ne", "sara,peter,isak", "Anne Sara", true],
+    ["eq", String.raw`Olsen\, Sara,Peter`, "Olsen, SARA", true],
+    ["contains", String.raw`Olsen\, Sara,Peter`, "Olsen alene", false],
+  ]) {
+    const story = conditionalStory({ variable: "name", op, value }), game = createGame(story, { seed: 123 });
+    const action = { nodeId: "start", revision: 0, values: { name, age: "20" } };
+    game.submit(action);
+    assert.equal(game.getView().nodeId, matches ? "matched" : "ending", `${name} ${op} ${value}`);
+    assert.equal(game.getState().variables.name, name);
+    const replay = createGame(story, { seed: 123 }); replay.submit(action);
+    assert.deepEqual(replay.getState(), game.getState());
+  }
+});
+
+test("navnelister virker også i tilgangskrav og bevarer verdien gjennom prosjektfiler", () => {
+  for (const mode of ["disable", "hide"]) {
+    const story = inputStory(); story.nodes[0].next = "choose";
+    story.nodes.push({ id: "choose", type: "scene", title: "Velg", text: "Velg", choices: [
+      { id: "special", text: "Spesielt valg", next: "ending", availableIf: { variable: "name", op: "contains", value: "sara&hansen,peter,isak" }, unavailable: { mode, reason: "Kun navnene i listen" } },
+      { id: "safe", text: "Vanlig vei", next: "ending" },
+    ] });
+    assert.deepEqual(readDraft(exportProject(createEditor(story).snapshot())).story, story);
+    for (const name of ["Sara Hansen", "PETER", "Anne Isak", "Sondre", "Sara"]) {
+      const game = createGame(story);
+      game.submit({ nodeId: "start", revision: 0, values: { name, age: "20" } });
+      const special = game.getView().choices.find(choice => choice.id === "special");
+      if (name === "Sondre" || name === "Sara") {
+        assert.equal(special?.enabled ?? false, false);
+        if (mode === "hide") assert.equal(special, undefined);
+      } else {
+        assert.equal(special.enabled, true);
+        const view = game.getView(); game.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: "special" });
+        assert.equal(game.getView().type, "end");
+      }
+    }
+  }
+});
+
+test("OG krever alle delene og har høyere prioritet enn ELLER", () => {
+  for (const [value, name, matches] of [
+    ["sara&hansen,peter", "SARA   Hansen", true],
+    ["sara&hansen,peter", "Peter", true],
+    ["sara&hansen,peter", "Sara Olsen", false],
+    ["sara&hansen,peter", "Hansen alene", false],
+    ["sara,peter&hansen", "Sara Olsen", true],
+    ["sara,peter&hansen", "Peter Olsen", false],
+    ["sara&hansen,peter&olsen", "Peter Hansen", false],
+    ["sara&hansen,peter&olsen", "PETER Olsen", true],
+    ["a&b&c", "cba", true],
+    [String.raw`a\&b,peter`, "a&b", true],
+    [String.raw`a\&b,peter`, "a alene og b alene", false],
+  ]) {
+    const game = createGame(conditionalStory({ variable: "name", op: "contains", value }));
+    game.submit({ nodeId: "start", revision: 0, values: { name, age: "20" } });
+    assert.equal(game.getView().nodeId, matches ? "matched" : "ending", `${name} inneholder ${value}`);
+  }
+});
+
+test("negative tekstkrav negerer hele kombinasjonen av ELLER og OG", () => {
+  for (const [op, value, name, matches] of [
+    ["not_contains", "sara&hansen", "Sara Hansen", false],
+    ["not_contains", "sara&hansen", "Sara Olsen", true],
+    ["not_contains", "sara&hansen,peter", "Sara Olsen", true],
+    ["not_contains", "sara&hansen,peter", "Peter Olsen", false],
+    ["not_contains", "sara&hansen,peter&olsen", "Peter Hansen", true],
+    ["not_contains", "sara&hansen,peter&olsen", "Peter Olsen", false],
+    ["eq", "sara&sara,peter", "Sara", true],
+    ["ne", "sara&sara,peter", "Sara", false],
+    ["ne", "sara&hansen,peter", "Sara", true],
+    ["ne", "sara&hansen,peter", "Peter", false],
+  ]) {
+    const story = conditionalStory({ variable: "name", op, value }), game = createGame(story, { seed: 123 });
+    const action = { nodeId: "start", revision: 0, values: { name, age: "20" } };
+    game.submit(action);
+    assert.equal(game.getView().nodeId, matches ? "matched" : "ending", `${name} ${op} ${value}`);
+    const replay = createGame(story, { seed: 123 }); replay.submit(action);
+    assert.deepEqual(replay.getState(), game.getState());
+  }
 });
 
 test("tallvariabler sammenlignes med full presisjon", () => {
@@ -85,7 +194,7 @@ test("variabelkrav får feltfeil ved feil type, ukjent variabel eller manglende 
 test("uferdige tekstkrav kan lagres og piltekst viser variabelkravet", () => {
   const story = conditionalStory();
   assert.equal(links(story).find(link => link.from === "name_check").label, "@name inneholder «sara»");
-  assert.deepEqual(defaultCondition(story), { variable: "name", op: "contains", value: "" });
+  assert.deepEqual(defaultCondition(story), { expression: "" });
   story.nodes.at(-1).cases[0].when.value = "";
   assert.deepEqual(readDraft(exportProject(createEditor(story).snapshot())).story, story);
   assert.equal(validateStory(story).valid, false);

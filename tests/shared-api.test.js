@@ -77,7 +77,7 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
 
   await t.test("variabelkrav i betingelser og spillerens valg lagres gjennom PHP", async () => {
     const draft = structuredClone(current.project);
-    draft.story.nodes.push({ id: "name_check", type: "check", title: "Navnesjekk", cases: [{ id: "sara", when: { variable: "name", op: "contains", value: "sara" }, next: "ending" }], fallback: { next: "ending" } },
+    draft.story.nodes.push({ id: "name_check", type: "check", title: "Navnesjekk", cases: [{ id: "sara", when: { variable: "name", op: "contains", value: String.raw`sara&hansen,peter,Olsen\, Sara,A\&B` }, next: "ending" }], fallback: { next: "ending" } },
       { id: "name_choice", type: "scene", title: "Velg", text: "Velg", choices: [{ id: "special", text: "Spesielt valg", next: "ending", availableIf: { variable: "count", op: "gte", value: 2 }, unavailable: { mode: "disable", reason: "For få" } }] });
     current = await request("Albin", "replace", { revision: current.revision, project: draft });
     const received = await request("Peter", "poll", { revision: -1 }); assert.deepEqual(received.project, draft);
@@ -87,6 +87,23 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
     const saved = await request("Peter", "save", { revision: current.revision, delta: true, changes: [{ key: "node:name_check", version: current.versions["node:name_check"], value: { node: condition, position: null } }] });
     assert.equal(saved.changes[0].value.node.cases[0].when.value, "");
     current = await request("Isak", "poll", { revision: -1 });
+  });
+
+  await t.test("sammensatte uttrykk og uferdige uttrykksutkast deles uten å endre eldre krav", async () => {
+    const draft = structuredClone(current.project);
+    const expression = '@name == sara && @count >= 2 || @name contains "peter"';
+    draft.story.nodes.push({ id: "expression_check", type: "check", title: "Uttrykk", cases: [{ id: "yes", when: { expression }, next: "ending" }], fallback: { next: "ending" } });
+    draft.story.nodes.find(node => node.id === "name_choice").choices[0].availableIf = { expression };
+    current = await request("Albin", "replace", { revision: current.revision, project: draft });
+    const received = await request("Peter", "poll", { revision: -1 }); assert.deepEqual(received.project, draft);
+    const invalid = structuredClone(draft); invalid.story.nodes.at(-1).cases[0].when.value = 1;
+    await request("Peter", "replace", { revision: current.revision, project: invalid }, 400);
+    for (const value of ["", "@name =="]) {
+      const node = structuredClone(draft.story.nodes.at(-1)); node.cases[0].when.expression = value;
+      const saved = await request("Peter", "save", { revision: current.revision, delta: true, changes: [{ key: "node:expression_check", version: current.versions["node:expression_check"], value: { node, position: null } }] });
+      assert.equal(saved.changes[0].value.node.cases[0].when.expression, value);
+      current = await request("Isak", "poll", { revision: -1 });
+    }
   });
 
   await t.test("tilfeldige utfall og frivillig prosentvisning deles gjennom PHP", async () => {
