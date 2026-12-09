@@ -1,5 +1,5 @@
 import validateSchema from "./generated/story-schema.js";
-import { isInput, validateVariables } from "./variables.js";
+import { isInput, validateVariableSteps } from "./variables.js";
 
 export const pointerKey = value => String(value).replaceAll("~", "~0").replaceAll("/", "~1");
 const unescapeKey = value => value.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -79,6 +79,15 @@ function edges(node, path) {
 
 /** JSON-schema og konservativ grafkontroll. Krav kan gjøre strukturelt mulige veier utilgjengelige. */
 export function validateStory(story) {
+  const steps = validateStorySteps(story);
+  let result;
+  do { result = steps.next(); } while (!result.done);
+  return result.value;
+}
+
+// The editor can pause between steps. Export, gameplay and server-side tools
+// drain this same validator synchronously, so both paths enforce identical rules.
+export function* validateStorySteps(story) {
   if (!validateSchema(story)) {
     return {
       valid: false,
@@ -96,6 +105,7 @@ export function validateStory(story) {
   const paths = new Map();
   const outgoing = new Map();
   for (const [index, node] of story.nodes.entries()) {
+    yield;
     const path = `/nodes/${index}`;
     if (nodes.has(node.id)) issue(errors, "duplicate-node", `${path}/id`, `Blokk-ID «${node.id}» er brukt flere ganger.`);
     nodes.set(node.id, node);
@@ -105,6 +115,7 @@ export function validateStory(story) {
   if (!nodes.has(story.start)) issue(errors, "missing-start", "/start", "Startblokken finnes ikke.");
 
   for (const [name, definition] of Object.entries(story.stats)) {
+    yield;
     if (definition.min > definition.max) issue(errors, "stat-range", `/stats/${pointerKey(name)}/min`, "Nedre grense er større enn øvre grense. Senk nedre grense eller øk øvre grense.");
     if (!Object.hasOwn(story.initialState.stats, name)) {
       issue(errors, "missing-initial-stat", `/initialState/stats/${pointerKey(name)}`, `Startverdien for «${name}» mangler. Fyll inn Startverdi.`);
@@ -152,6 +163,7 @@ export function validateStory(story) {
     }
   }
   for (const node of story.nodes) {
+    yield;
     const path = paths.get(node.id);
     for (const edge of edges(node, path)) {
       if (!nodes.has(edge.next)) issue(errors, "missing-target", edge.path, `Blokk «${edge.next}» finnes ikke. Velg en annen «Neste blokk», eller tegn koblingen på nytt.`);
@@ -184,21 +196,24 @@ export function validateStory(story) {
   const reachable = new Set();
   const pending = [story.start];
   while (pending.length) {
+    yield;
     const id = pending.pop();
     if (reachable.has(id)) continue;
     reachable.add(id);
     pending.push(...outgoing.get(id).map(edge => edge.next));
   }
   for (const node of story.nodes) {
+    yield;
     if (!reachable.has(node.id)) issue(warnings, "unreachable", paths.get(node.id), `Blokk «${node.id}» kan ikke nås fra starten.`);
   }
 
   const reverse = new Map(story.nodes.map(node => [node.id, []]));
   for (const [id, targets] of outgoing) for (const { next } of targets) reverse.get(next).push(id);
-  validateVariables(story, { nodes, outgoing, reachable, reverse, paths }, (code, path, message) => issue(errors, code, path, message));
+  yield* validateVariableSteps(story, { nodes, outgoing, reachable, reverse, paths }, (code, path, message) => issue(errors, code, path, message));
   const canEnd = new Set();
   pending.push(...story.nodes.filter(node => node.type === "end").map(node => node.id));
   while (pending.length) {
+    yield;
     const id = pending.pop();
     if (canEnd.has(id)) continue;
     canEnd.add(id);
@@ -211,7 +226,8 @@ export function validateStory(story) {
   const visited = new Set();
   const active = new Set();
   const trail = [];
-  function visit(id) {
+  function* visit(id) {
+    yield;
     if (active.has(id)) {
       const cycle = trail.slice(trail.indexOf(id));
       const automatic = cycle.every(item => ["check", "random"].includes(nodes.get(item).type));
@@ -221,15 +237,16 @@ export function validateStory(story) {
     }
     if (visited.has(id)) return;
     visited.add(id); active.add(id); trail.push(id);
-    for (const edge of outgoing.get(id)) visit(edge.next);
+    for (const edge of outgoing.get(id)) yield* visit(edge.next);
     trail.pop(); active.delete(id);
   }
-  visit(story.start);
+  yield* visit(story.start);
 
   const timedStates = new Set();
   const backwards = new Set();
   const timeline = [{ id: story.start, time: null }];
   while (timeline.length) {
+    yield;
     const { id, time } = timeline.pop();
     const key = JSON.stringify([id, time]);
     if (timedStates.has(key)) continue;

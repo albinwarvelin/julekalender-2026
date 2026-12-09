@@ -205,25 +205,27 @@ export function linkLabel(points) {
   return { x: (start.x + end.x) / 2 + (start.x === end.x ? 8 : 0), y: (start.y + end.y) / 2 - 8, anchor: start.x === end.x ? "start" : "middle" };
 }
 
-export function placeLinkLabel(points, lines, blocks, occupied, otherRoutes = [], measure) {
+const wireRectangle = ({ start, end }) => ({ x: Math.min(start.x, end.x) - 3, y: Math.min(start.y, end.y) - 3, width: Math.abs(start.x - end.x) + 6, height: Math.abs(start.y - end.y) + 6 });
+
+export function placeLinkLabel(points, lines, blocks, occupied, otherRoutes = [], measure, prepared) {
   const { width, height } = labelSize(lines, measure);
   if (points.length < 2) {
     const anchor = points[0] ?? { x: 0, y: 0 }, rect = { x: anchor.x - width / 2, y: anchor.y - height / 2, width, height };
     occupied.push(rect); return { ...rect, anchor, inline: false, textX: rect.x + 5, textY: rect.y + 16 };
   }
-  const wireBox = ({ start, end }) => ({ x: Math.min(start.x, end.x) - 3, y: Math.min(start.y, end.y) - 3, width: Math.abs(start.x - end.x) + 6, height: Math.abs(start.y - end.y) + 6 });
-  const own = segments(points), wires = otherRoutes.flatMap(route => segments(route).map(wireBox));
+  const own = prepared?.own ?? segments(points), ownBoxes = own.map(wireRectangle);
+  const wires = prepared?.wires ?? otherRoutes.flatMap(route => segments(route).map(wireRectangle));
   function endCap(path) {
     const result = []; let remaining = 24;
     for (const { start, end } of segments(path)) {
       const length = Math.hypot(end.x - start.x, end.y - start.y), fraction = Math.min(1, remaining / length);
-      result.push(wireBox({ start, end: { x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction } }));
+      result.push(wireRectangle({ start, end: { x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction } }));
       remaining -= length; if (remaining <= 0) break;
     }
     return result;
   }
   const caps = [...endCap(points), ...endCap([...points].reverse())];
-  const obstacles = [...blocks.map(block => ({ x: block.x - 16, y: block.y - 16, width: block.width + 32, height: block.height + 32 })), ...occupied, ...caps];
+  const obstacles = [...(prepared?.blocks ?? blocks.map(block => ({ x: block.x - 16, y: block.y - 16, width: block.width + 32, height: block.height + 32 }))), ...occupied, ...caps];
   let best, bestScore = Infinity, distance = 0;
   // Short arrows stay intact. Inline labels need a sufficiently long straight
   // span, and must leave both ends and the nearby bends visible.
@@ -232,6 +234,7 @@ export function placeLinkLabel(points, lines, blocks, occupied, otherRoutes = []
     const horizontal = start.y === end.y, extent = horizontal ? width : height;
     const margin = Math.min(0.5, (extent / 2 + 28) / length);
     const inlineFits = length >= extent + 48 && (horizontal || length >= 160);
+    const inlineWires = ownBoxes.filter((_, i) => i !== index);
     for (const fraction of [...new Set([margin, 0.5, 1 - margin])]) {
       const anchor = { x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction };
       const candidates = [-1, 1].map(side => ({ x: horizontal ? anchor.x - width / 2 : anchor.x + (side > 0 ? 10 : -width - 10),
@@ -239,9 +242,9 @@ export function placeLinkLabel(points, lines, blocks, occupied, otherRoutes = []
       if (inlineFits) candidates.unshift({ x: anchor.x - width / 2, y: anchor.y - height / 2, width, height, inline: true });
       for (const rect of candidates) {
         if (rect.inline && caps.some(cap => rectangleOverlap(rect, cap))) continue;
-        const selfWires = own.filter((_, i) => !rect.inline || i !== index).map(wireBox);
         const score = obstacles.reduce((sum, other) => sum + rectangleOverlap(rect, other), 0) * 10000
-          + [...wires, ...selfWires].reduce((sum, wire) => sum + rectangleOverlap(rect, wire), 0) * 100
+          + (wires.reduce((sum, wire) => sum + rectangleOverlap(rect, wire), 0)
+            + (rect.inline ? inlineWires : ownBoxes).reduce((sum, wire) => sum + rectangleOverlap(rect, wire), 0)) * 100
           + distance + length * fraction + (rect.inline ? 0 : 24);
         if (score < bestScore) { best = { ...rect, anchor }; bestScore = score; }
       }
@@ -287,13 +290,35 @@ export function routeConnectionPaths(edges, blocks, corridors = {}) {
   return valid.map(edge => ({ ...edge, points: paths.get(edge) }));
 }
 
-export function labelConnections(routes, blocks, measure) {
-  const occupied = [], rectangles = Object.values(blocks);
-  return routes.map(edge => {
+export function labelConnections(routes, blocks, measure, previous = []) {
+  const steps = labelConnectionSteps(routes, blocks, measure, previous);
+  let result;
+  do { result = steps.next(); } while (!result.done);
+  return result.value;
+}
+
+export function* labelConnectionSteps(routes, blocks, measure, previous = []) {
+  // Geometry changes invalidate all placements. For text edits, reserve the
+  // unchanged labels first so editing one choice never shuffles the whole map.
+  const old = new Map(previous.map(edge => [`${edge.from}/${edge.index}`, edge]));
+  const retained = new Map(routes.flatMap(edge => {
+    const before = old.get(`${edge.from}/${edge.index}`);
+    return before?.points === edge.points && before.labelText === edge.label && before.port === edge.port ? [[edge, before]] : [];
+  }));
+  const occupied = [...retained.values()].map(edge => edge.label), rectangles = Object.values(blocks);
+  const padded = rectangles.map(block => ({ x: block.x - 16, y: block.y - 16, width: block.width + 32, height: block.height + 32 }));
+  const wires = new Map(routes.map(edge => [edge, segments(edge.points)]));
+  const boxes = new Map(routes.map(edge => [edge, wires.get(edge).map(wireRectangle)]));
+  const result = [];
+  for (const edge of routes) {
+    yield;
+    if (retained.has(edge)) { result.push(retained.get(edge)); continue; }
     const lines = wrapLabel(`${edge.port ?? edge.index + 1} · ${edge.label}`);
-    const label = placeLinkLabel(edge.points, lines, rectangles, occupied, routes.filter(other => other !== edge).map(other => other.points), measure);
-    return { ...edge, lines, label };
-  });
+    const label = placeLinkLabel(edge.points, lines, rectangles, occupied, [], measure,
+      { own: wires.get(edge), wires: routes.flatMap(other => other === edge ? [] : boxes.get(other)), blocks: padded });
+    result.push({ ...edge, labelText: edge.label, lines, label });
+  }
+  return result;
 }
 
 export function routeConnections(edges, blocks, corridors = {}, measure) {

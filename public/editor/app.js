@@ -1,4 +1,4 @@
-import { describeIssue, pointerKey, validateStory } from "../js/validation.js";
+import { describeIssue, pointerKey, validateStory, validateStorySteps } from "../js/validation.js";
 import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, layoutGraph, LAYOUT_VERSION, links, newStory, parseStory, readDraft, saveDraft, startPreview } from "./model.js";
 import { createGraph } from "./graph.js";
 import { initPanels } from "./panels.js";
@@ -8,15 +8,22 @@ import { USERS } from "./shared-model.js";
 import { isInput } from "../js/variables.js";
 import { renderInputForm } from "../js/input-form.js";
 import { renderSeed } from "../js/seed-view.js";
+import { createBackgroundTask } from "./background.js";
 
 const $ = id => document.getElementById(id);
 const types = { scene: "Hendelse", check: "Betingelse", random: "Tilfeldighet", end: "Slutt", start: "Start", input: "Inndata" };
 const choiceSummaries = new Map(), openChoices = new Set();
+const nodeListItems = new Map();
 let editor;
 let selected;
 let rawDraft;
 let validation;
 let validationTimer;
+let draftTimer, overviewFrame, textAreaFrame;
+const WRITE_PAUSE = 300;
+let textInputEvent = false, typingPending = false;
+const pendingTextAreas = new Set(), composingInputs = new Set();
+const validationTask = createBackgroundTask({ canRun: () => !typingPending && !composingInputs.size && !graph.isInteracting() });
 let storageFailed = false;
 let previewGame;
 let previewStory;
@@ -38,10 +45,22 @@ function growTextArea(input) {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight + 2}px`;
 }
+function queueTextArea(input) {
+  pendingTextAreas.add(input);
+  if (textAreaFrame !== undefined) return;
+  textAreaFrame = requestAnimationFrame(() => {
+    textAreaFrame = undefined;
+    const inputs = [...pendingTextAreas].filter(input => input.isConnected !== false && input.clientWidth);
+    pendingTextAreas.clear();
+    for (const input of inputs) input.style.height = "auto";
+    const heights = inputs.map(input => input.scrollHeight + 2);
+    inputs.forEach((input, index) => { input.style.height = `${heights[index]}px`; });
+  });
+}
 const textAreaObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
   for (const { target } of entries) {
     if (textAreas.get(target) === target.clientWidth) continue;
-    textAreas.set(target, target.clientWidth); growTextArea(target);
+    textAreas.set(target, target.clientWidth); queueTextArea(target);
   }
 }) : null;
 const fieldKeys = { "Tittel": "title", "Blokk-ID": "id", "Hendelsestekst": "text", "Klokkeslett": "time", "Sted": "location", "Tekst på valget": "text", "Valg-ID": "id", "Utfalls-ID": "id", "Neste blokk": "next", "Risikohint (valgfritt)": "hint", "Tilgang til valget": "availableIf", "Sammenligning": "op", "Verdi": "value", "Flaggverdi": "value", "Historiens tittel": "title", "Historie-ID": "id", "Innholdsversjon": "version", "Beskrivelse": "description", "Startblokk": "start", "Visningsnavn": "label", "Nedre grense": "min", "Øvre grense": "max" };
@@ -89,9 +108,7 @@ function button(parent, text, action, className = "") {
   return node;
 }
 function attempt(action) {
-  $("notice").textContent = "";
-  $("settings-error").textContent = "";
-  $("variables-error").textContent = "";
+  for (const id of ["notice", "settings-error", "variables-error"]) if ($(id).textContent) $(id).textContent = "";
   try { return action(); } catch (error) {
     $($("variables-dialog").open ? "variables-error" : $("settings-dialog").open ? "settings-error" : "notice").textContent = error.message;
   }
@@ -110,10 +127,15 @@ function field(parent, label, value, action, { type = "text", options, area = fa
   if (type === "number") input.step = "any";
   input.value = value ?? "";
   input.addEventListener(options || commit ? "change" : "input", () => {
-    if (area) growTextArea(input);
+    if (area) queueTextArea(input);
     if (type === "number" && !Number.isFinite(Number(input.value))) return;
-    attempt(() => action(type === "number" ? Number(input.value) : input.value));
+    const previous = textInputEvent; textInputEvent = !options && !commit;
+    try { attempt(() => action(type === "number" ? Number(input.value) : input.value)); }
+    finally { textInputEvent = previous; }
   });
+  input.addEventListener("compositionstart", () => composingInputs.add(input));
+  input.addEventListener("compositionend", () => composingInputs.delete(input));
+  input.addEventListener("blur", () => { composingInputs.delete(input); if (typingPending) settleEdits(); });
   wrapper.append(input); parent.append(wrapper);
   if (area) {
     input.rows = compact ? 2 : 5;
@@ -141,13 +163,14 @@ function group(parent, title) {
   node.append(el("legend", title)); parent.append(node); return node;
 }
 function help(parent, text) { parent.append(el("p", text, "help")); }
-function story() { return editor.snapshot().story; }
+function story() { return editor.read().story; }
 function nodeSignature(node) { const data = story(); return JSON.stringify([node, data.variables ?? {}, data.stats, Object.keys(data.initialState.flags)]); }
 function nodeOptions() { return [["", "Velg neste blokk …"], ...story().nodes.map(node => [node.id, `${node.title || node.id} (${node.id})`])]; }
 function persist() {
+  clearTimeout(draftTimer); draftTimer = undefined;
   if (sharedUser) return;
   try {
-    saveDraft(localStorage, editor.snapshot());
+    saveDraft(localStorage, editor.read());
     storageFailed = false;
     $("save-status").textContent = "Utkast lagret i denne nettleseren · Bruk Lagre prosjekt for å beholde en fil";
   } catch {
@@ -155,9 +178,49 @@ function persist() {
     $("save-status").textContent = "Utkastet kunne ikke lagres i nettleseren. Bruk Lagre prosjekt før du lukker siden.";
   }
 }
-function changed(rebuild = false) {
-  if (sharedUser) collaboration.changed(); else persist();
-  renderOverview();
+function queueOverview() {
+  if (overviewFrame !== undefined) return;
+  overviewFrame = requestAnimationFrame(() => {
+    overviewFrame = undefined;
+    // A final keystroke may be queued when the user starts drawing a link.
+    // Keep that interaction intact and apply the preview after it finishes.
+    if (typingPending || composingInputs.size || graph.isInteracting()) { queueOverview(); return; }
+    renderOverview(true);
+  });
+}
+function stopTyping() {
+  typingPending = false;
+  clearTimeout(validationTimer); validationTimer = undefined;
+}
+function queueValidation() {
+  const data = story();
+  validationTask.start((function* () {
+    const result = yield* validateStorySteps(data);
+    const items = yield* validationItems(result, data);
+    return { result, items };
+  })(), ({ result, items }) => showValidation(result, items));
+}
+function settleEdits() {
+  stopTyping();
+  collaboration?.resume();
+  queueOverview(); queueValidation();
+}
+function updateHistoryButtons() {
+  $("undo").disabled = !editor.canUndo(); $("redo").disabled = !editor.canRedo();
+  $("variables-undo").disabled = !editor.canUndo(); $("variables-redo").disabled = !editor.canRedo();
+}
+function changed(rebuild = false, typing = false) {
+  validationTask.cancel(); graph.cancelBackground();
+  if (overviewFrame !== undefined) cancelAnimationFrame(overviewFrame);
+  overviewFrame = undefined;
+  if (sharedUser) collaboration.changed();
+  else if (typing) {
+    clearTimeout(draftTimer); draftTimer = setTimeout(persist, 350);
+    if (!storageFailed) $("save-status").textContent = "Ulagrede endringer · Lagrer utkast automatisk …";
+  } else persist();
+  stopTyping();
+  if (typing) { typingPending = true; updateHistoryButtons(); }
+  else renderOverview();
   if (rebuild) { renderNode(); markFields(); }
   for (const [index, summary] of choiceSummaries) {
     const choice = story().nodes.find(node => node.id === selected)?.choices?.[index];
@@ -165,14 +228,14 @@ function changed(rebuild = false) {
   }
   selectedSignature = nodeSignature(story().nodes.find(node => node.id === selected));
   settingsSignature = metadataSignature();
-  clearTimeout(validationTimer);
-  validationTimer = setTimeout(renderValidation, 180);
+  validationTimer = setTimeout(settleEdits, WRITE_PAUSE);
 }
 function editNode(edit, key, rebuild = false) {
-  editor.change(data => edit(data.nodes.find(node => node.id === selected)), `${selected}/${key}`);
-  changed(rebuild);
+  editor.changeNode(selected, edit, `${selected}/${key}`);
+  changed(rebuild, textInputEvent && !rebuild);
 }
 function select(id, center = false) {
+  if (typingPending) { stopTyping(); queueValidation(); }
   selected = id; editor.endGroup();
   collaboration?.selected(id);
   renderOverview(); renderNode(); markFields();
@@ -181,7 +244,8 @@ function select(id, center = false) {
 const graph = createGraph({
   viewport: $("graph-viewport"), canvas: $("graph-canvas"), world: $("graph-world"), zoomLabel: $("zoom-label"),
   onSelect: id => select(id),
-  onMove(id, position) { editor.change((data, positions) => { positions[id] = position; }); changed(); },
+  canUpdate: () => !typingPending && !composingInputs.size,
+  onMove(id, position) { editor.move(id, position); changed(); },
   onConnect(id, index, targetId) {
     attempt(() => {
       editor.connect(id, index, targetId);
@@ -205,42 +269,73 @@ function deleteSelected() {
   $("notice").textContent = `Blokken er slettet. ${incoming ? `${incoming} innkommende kobling${incoming === 1 ? "" : "er"} er tømt; velg ny neste blokk for disse.` : ""} Du kan angre med Ctrl+Z.`;
 }
 
-function renderOverview() {
-  const snapshot = editor.snapshot(); const data = snapshot.story;
+function renderOverview(background = false) {
+  if (overviewFrame !== undefined) cancelAnimationFrame(overviewFrame);
+  overviewFrame = undefined;
+  const snapshot = editor.read(); const data = snapshot.story;
   if (!data.nodes.some(node => node.id === selected)) selected = data.nodes[0].id;
   $("story-name").textContent = data.title;
   $("settings").title = `Historieinnstillinger · ${data.title}`;
   document.title = `${data.title} · Historie-editor`;
   $("node-count").textContent = `(${data.nodes.length})`;
-  $("undo").disabled = !editor.canUndo(); $("redo").disabled = !editor.canRedo();
-  $("variables-undo").disabled = !editor.canUndo(); $("variables-redo").disabled = !editor.canRedo();
+  updateHistoryButtons();
   const query = $("search").value.toLocaleLowerCase("nb");
   const nextList = JSON.stringify([query, selected, data.start, data.nodes.map(node => [node.id, node.title, node.type, node.time])]);
   if (nextList !== nodeListSignature) {
-    $("node-list").replaceChildren(); nodeListSignature = nextList;
+    nodeListSignature = nextList;
+    const ids = new Set(data.nodes.map(node => node.id)), ordered = [];
+    for (const [id, view] of nodeListItems) if (!ids.has(id)) { view.item.remove(); nodeListItems.delete(id); }
     for (const node of data.nodes.filter(node => `${node.title} ${node.id}`.toLocaleLowerCase("nb").includes(query))) {
-      const item = button($("node-list"), node.title || "Uten tittel", () => select(node.id, true), "node-item");
-      item.append(el("span", `${types[node.type]}${node.id === data.start ? " · Start" : ""}${node.time ? " · " + node.time : ""}`));
-      item.setAttribute("aria-current", String(node.id === selected));
+      let view = nodeListItems.get(node.id);
+      if (!view) {
+        const item = button($("node-list"), "", () => select(node.id, true), "node-item");
+        view = { item, meta: el("span") }; nodeListItems.set(node.id, view);
+      }
+      const title = node.title || "Uten tittel";
+      if (view.title !== title) { view.item.textContent = title; view.item.append(view.meta); view.title = title; }
+      const meta = `${types[node.type]}${node.id === data.start ? " · Start" : ""}${node.time ? " · " + node.time : ""}`;
+      if (view.meta.textContent !== meta) view.meta.textContent = meta;
+      const current = String(node.id === selected);
+      if (view.item.getAttribute("aria-current") !== current) view.item.setAttribute("aria-current", current);
+      ordered.push(view.item);
     }
+    const children = [...$("node-list").children];
+    if (children.length !== ordered.length || children.some((child, index) => child !== ordered[index])) $("node-list").replaceChildren(...ordered);
   }
-  graph.render(data, snapshot.positions, selected);
+  graph.render(data, snapshot.positions, selected, { background });
 }
 
 function renderValidation() {
   if (!editor) return;
-  validation = validateStory(story());
-  $("validation-summary").textContent = validation.valid
-    ? `Historien er gyldig · ${validation.warnings.length} varsler`
-    : `${validation.errors.length} feil · ${validation.warnings.length} varsler`;
-  $("issues").replaceChildren();
-  if (!validation.errors.length && !validation.warnings.length) help($("issues"), "Alle koblinger og felt er kontrollert. Klar for testspilling og eksport.");
-  for (const [level, items] of [["error", validation.errors], ["warning", validation.warnings]]) {
+  validationTask.cancel();
+  const pending = typingPending; stopTyping();
+  showValidation(validateStory(story()));
+  if (pending) queueOverview();
+}
+function* validationItems(result, data) {
+  const parent = el("div");
+  if (!result.errors.length && !result.warnings.length) help(parent, "Alle koblinger og felt er kontrollert. Klar for testspilling og eksport.");
+  for (const [level, items] of [["error", result.errors], ["warning", result.warnings]]) {
     for (const issue of items) {
-      const item = button($("issues"), `${level === "error" ? "Feil" : "Varsel"} · ${describeIssue(story(), issue)}`, () => goToIssue(issue), `issue ${level}`);
+      yield;
+      const item = button(parent, `${level === "error" ? "Feil" : "Varsel"} · ${describeIssue(data, issue)}`, () => goToIssue(issue), `issue ${level}`);
       item.title = "Trykk for å gå til feltet som må rettes";
     }
   }
+  return [...parent.children];
+}
+function showValidation(result, items) {
+  validation = result;
+  $("validation-summary").textContent = validation.valid
+    ? `Historien er gyldig · ${validation.warnings.length} varsler`
+    : `${validation.errors.length} feil · ${validation.warnings.length} varsler`;
+  if (!items) {
+    const steps = validationItems(result, story());
+    let next;
+    do { next = steps.next(); } while (!next.done);
+    items = next.value;
+  }
+  $("issues").replaceChildren(...items);
   markFields();
 }
 
@@ -477,8 +572,8 @@ function renderNode() {
 }
 
 function editStory(edit, key, rebuild = false) {
-  editor.change(edit, `story/${key}`); changed();
-  for (const update of parameterSummaries.values()) update();
+  editor.changeMeta(edit, `story/${key}`); changed(false, textInputEvent && !rebuild);
+  parameterSummaries.get(key.split("/").slice(0, 2).join("/"))?.();
   if (rebuild) { if ($("variables-dialog").open) renderVariables(); else renderSettings(); }
 }
 function effectSummary(effects = {}) {
@@ -701,15 +796,16 @@ function showSharedPeers(peers) {
   $("shared-user").title = visible.length ? `Pålogget: ${[sharedUser, ...visible.map(peer => peer.name)].join(", ")}` : "Ingen andre er pålogget akkurat nå";
 }
 function receiveShared(nextEditor) {
+  validationTask.cancel();
   editor = nextEditor;
   const nodes = story().nodes;
   if (!nodes.some(node => node.id === selected)) selected = nodes.some(node => node.id === story().start) ? story().start : nodes[0].id;
   collaboration.selected(selected);
-  renderOverview();
+  renderOverview(true);
   if (selectedSignature !== nodeSignature(nodes.find(node => node.id === selected))) renderNode();
   if ($("settings-dialog").open && settingsSignature !== metadataSignature()) renderSettings();
   if ($("variables-dialog").open && settingsSignature !== metadataSignature()) renderVariables();
-  renderValidation();
+  queueValidation();
   for (const id of ["settings", "variables", "save-project", "export", "play"]) $(id).disabled = false;
   $("workspace").hidden = false; $("load-error").hidden = true;
 }
@@ -719,14 +815,17 @@ async function joinShared(name, initialize = false) {
   for (const item of $("user-options").children) item.disabled = true;
   $("close-join").disabled = true; $("share-current").disabled = true;
   const previous = editor;
-  if (!sharedUser) localSnapshot = editor?.snapshot();
+  if (!sharedUser) {
+    if (draftTimer !== undefined) persist();
+    localSnapshot = editor?.snapshot();
+  }
   sharedUser = name;
   collaboration?.stop();
   collaboration = createCollaboration({
     onState: receiveShared, onPeers: showSharedPeers,
     onStatus: text => { $("save-status").textContent = text; },
     onConflict: text => { $("notice").textContent = text; },
-    canReceive: () => !graph.isInteracting(),
+    canReceive: () => !typingPending && !graph.isInteracting() && !composingInputs.size,
   });
   collaboration.selected(selected);
   try {
@@ -827,9 +926,12 @@ $("use-demo").addEventListener("click", async () => {
   try { openStory(await loadDemo()); } catch (error) { $("load-error-text").textContent = error.message; }
 });
 window.addEventListener("beforeunload", event => {
+  if (draftTimer !== undefined) persist();
   if (!storageFailed && !collaboration?.pending()) return;
   event.preventDefault(); event.returnValue = "";
 });
+window.addEventListener("pagehide", () => { if (draftTimer !== undefined) persist(); });
+document.addEventListener?.("visibilitychange", () => { if (document.hidden && draftTimer !== undefined) persist(); });
 window.addEventListener("keydown", event => {
   if (!editor || event.defaultPrevented || event.isComposing || event.altKey) return;
   const key = event.key.toLowerCase();

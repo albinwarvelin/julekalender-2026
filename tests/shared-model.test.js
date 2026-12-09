@@ -66,13 +66,48 @@ test("Angre stoppes når en annen har endret samme blokk, også etter en ny egen
 
 test("skriving under en pågående lagring beholdes og får riktig ny versjon", () => {
   let server = state(); const editor = createSharedEditor(server, "Albin");
-  editor.change(story => { story.nodes[0].text = "Første"; }, "text"); const sent = editor.changes();
-  editor.change(story => { story.nodes[0].text = "Første og andre"; }, "text");
+  editor.changeNode("start", node => { node.text = "Første"; }, "text"); const sent = editor.changes();
+  editor.changeNode("start", node => { node.text = "Første og andre"; }, "text");
   server = commit(server, sent); editor.receive(delta(server, editor.revision()), sent);
   assert.equal(node(editor, "start").text, "Første og andre");
   assert.equal(editor.changes()[0].version, 2);
   server = save(editor, server); editor.undo();
   assert.equal(node(editor, "start").text, newStory().nodes[0].text);
+});
+
+test("målrettede endringer, metadata og flytting deler uendrede blokker og sender bare endrede enheter", () => {
+  let server = state(); const a = createSharedEditor(server, "Albin"), b = createSharedEditor(server, "Peter");
+  const ending = a.read().story.nodes[1];
+  a.changeNode("start", node => { node.text = "Min tekst"; }, "text");
+  assert.equal(a.read().story.nodes[1], ending);
+  assert.equal(a.hasChanges(), true); assert.deepEqual(a.changes().map(item => item.key), ["node:start"]);
+  a.changeNode("start", node => { node.text = newStory().nodes[0].text; }, "text");
+  assert.equal(a.hasChanges(), false); assert.deepEqual(a.changes(), []);
+  a.changeMeta(story => { story.title = "Felles tittel"; }); server = save(a, server);
+  assert.equal(a.hasChanges(), false); b.receive(server);
+  a.move("start", { x: 22, y: 44 }); server = save(a, server);
+  b.changeNode("ending", node => { node.text = "Peters slutt"; }); server = save(b, server); a.receive(server);
+  a.undo(); assert.equal(node(a, "ending").text, "Peters slutt");
+  assert.notDeepEqual(a.read().positions.start, { x: 22, y: 44 });
+  server = save(a, server); a.redo(); server = save(a, server);
+  assert.deepEqual(a.read().positions.start, { x: 22, y: 44 });
+  b.receive(server); b.changeNode("start", node => { node.text = "Peter endret samme blokk"; });
+  server = save(b, server); a.receive(server);
+  assert.throws(() => a.undo(), /endret etter handlingen/);
+});
+
+test("tilbakeskriving til gammel serververdi under lagring bevares etter kvitteringen", () => {
+  let server = state(); const editor = createSharedEditor(server, "Albin");
+  const original = node(editor, "start").text;
+  editor.changeNode("start", node => { node.text = "Midlertidig tekst"; }, "text");
+  const sent = editor.changes();
+  editor.changeNode("start", node => { node.text = original; }, "text");
+  assert.equal(editor.hasChanges(), false, "Verdien er lik forrige kjente serverversjon");
+  server = commit(server, sent); editor.receive(delta(server, editor.revision()), sent);
+  assert.equal(node(editor, "start").text, original);
+  assert.equal(editor.hasChanges(), true, "Ny serververdi er den sendte mellomversjonen");
+  assert.equal(editor.changes()[0].version, server.versions["node:start"]);
+  server = save(editor, server); assert.equal(server.project.story.nodes[0].text, original);
 });
 
 test("konflikt laster nyeste berørte blokk og bevarer egne endringer i andre blokker", () => {

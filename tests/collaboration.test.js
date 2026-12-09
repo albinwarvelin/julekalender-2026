@@ -79,6 +79,47 @@ test("deltasvar som kommer under flytting brukes før neste lagring", async () =
   controller.stop();
 });
 
+test("svar og markeringer som kommer under skriving venter til eksplisitt gjenopptak", async () => {
+  const story = newStory(), project = { format: 1, layoutVersion: 2, story, positions: layoutGraph(story) };
+  let receiving = true, editor, updates = 0, peers = 0;
+  const calls = [];
+  const controller = createCollaboration({ canReceive: () => receiving, onState(value) { editor = value; updates++; }, onPeers() { peers++; }, onStatus() {}, schedule() {}, cancel() {},
+    async request(body) {
+      calls.push(body);
+      if (calls.length === 1) return { project, revision: 1, versions: Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1])) };
+      receiving = false;
+      return { revision: 2, changes: [{ key: "node:ending", version: 2, value: { node: { ...story.nodes[1], text: "Ny slutt" }, position: null } }], peers: [{ name: "Peter", nodeId: "ending" }] };
+    },
+  });
+  await controller.join("Albin"); await controller.poll();
+  editor.changeNode("start", node => { node.text = "Skriver fortsatt"; });
+  assert.equal(updates, 1); assert.equal(peers, 1); assert.equal(controller.resume(), false);
+  receiving = true; assert.equal(controller.resume(), true); assert.equal(calls.length, 2);
+  assert.equal(updates, 2); assert.equal(peers, 2);
+  assert.equal(editor.read().story.nodes[0].text, "Skriver fortsatt");
+  assert.equal(editor.read().story.nodes[1].text, "Ny slutt");
+  controller.stop();
+});
+
+test("forsinket lagringskvittering bevarer tekst som skrives tilbake til forrige verdi", async () => {
+  const story = newStory(), project = { format: 1, layoutVersion: 2, story, positions: layoutGraph(story) };
+  let receiving = true, editor, count = 0;
+  const controller = createCollaboration({ canReceive: () => receiving, onState(value) { editor = value; }, onPeers() {}, onStatus() {}, schedule() {}, cancel() {},
+    async request(body) {
+      if (!count++) return { project, revision: 1, versions: Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1])) };
+      editor.changeNode("start", node => { node.text = story.nodes[0].text; }); receiving = false;
+      return { revision: 2, changes: body.changes.map(change => ({ ...change, version: 2 })) };
+    },
+  });
+  await controller.join("Albin"); editor.changeNode("start", node => { node.text = "Sendt mellomversjon"; });
+  await controller.flush();
+  assert.equal(controller.pending(), true, "Kvitteringen er ikke brukt ennå");
+  receiving = true; controller.resume();
+  assert.equal(editor.read().story.nodes[0].text, story.nodes[0].text);
+  assert.equal(editor.changes()[0].version, 2);
+  controller.stop();
+});
+
 test("etter nettbrudd forkastes usendte endringer og nyeste serverversjon lastes", async () => {
   const f = fixture(); await f.controller.join("Albin");
   f.editor().change(story => { story.nodes[0].text = "Ikke sendt"; });

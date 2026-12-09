@@ -19,7 +19,7 @@ class Element {
   get scrollHeight() { return Math.max(40, Math.ceil(this.value.length / Math.max(1, Math.floor(this.clientWidth / 8))) * 24 + (this.value.match(/\n/g)?.length ?? 0) * 24); }
   get parentElement() { return this.parent; }
   set innerHTML(value) { throw new Error("Tekst skal aldri tolkes som HTML."); }
-  append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  append(...children) { for (const child of children) { child.remove(); child.parent = this; this.children.push(child); } }
   replaceChildren(...children) { this.children = []; this.text = ""; this.append(...children); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name]; }
@@ -48,13 +48,28 @@ async function load(t, { draft, panels, api, measureNodes = {}, failStorage = fa
     element.hidden = /\bhidden\b/.test(match[0]); element.disabled = /\bdisabled\b/.test(match[0]);
     return [match[2], element];
   }));
-  const names = ["document", "window", "localStorage", "fetch", "confirm", "setTimeout", "clearTimeout", "ResizeObserver"];
+  const names = ["document", "window", "localStorage", "fetch", "confirm", "setTimeout", "clearTimeout", "ResizeObserver", "requestAnimationFrame", "cancelAnimationFrame"];
   const saved = Object.fromEntries(names.map(name => [name, globalThis[name]]));
   const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL;
   const storage = new Map(draft === undefined ? [] : [[DRAFT_KEY, draft]]);
   if (panels) storage.set("odag.editor.panels.v1", JSON.stringify(panels));
   elements.get("workspace").clientWidth = 1440;
   const downloaded = []; const timers = new Map(); let timerId = 0;
+  const frames = new Map();
+  const frame = () => { const pending = [...frames]; frames.clear(); for (const [, fn] of pending) fn(); };
+  const background = async () => {
+    for (let count = 0; count < 2000; count++) {
+      const entry = [...timers].find(([, timer]) => timer.delay === 0);
+      if (!entry) return;
+      timers.delete(entry[0]); await entry[1].fn();
+    }
+    assert.fail("Bakgrunnsarbeidet fullførte ikke");
+  };
+  const pause = async () => {
+    const entry = [...timers].find(([, timer]) => timer.delay === 300);
+    if (entry) { timers.delete(entry[0]); await entry[1].fn(); }
+    frame(); await background();
+  };
   let pointTarget;
   const resizeObservers = [];
   globalThis.ResizeObserver = class {
@@ -98,6 +113,8 @@ async function load(t, { draft, panels, api, measureNodes = {}, failStorage = fa
   globalThis.confirm = message => { confirmations.push(message); return confirmResult; };
   globalThis.setTimeout = (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; };
   globalThis.clearTimeout = id => timers.delete(id);
+  globalThis.requestAnimationFrame = fn => { frames.set(++timerId, fn); return timerId; };
+  globalThis.cancelAnimationFrame = id => frames.delete(id);
   URL.createObjectURL = blob => { downloaded.push(blob); return "blob:test"; };
   URL.revokeObjectURL = () => {};
   t.after(() => {
@@ -115,8 +132,8 @@ async function load(t, { draft, panels, api, measureNodes = {}, failStorage = fa
     assert.ok(result, `Mangler knapp: ${label}`); return result;
   }
   return {
-    get, storage, downloaded, windowListeners, findField, findButton, confirmations,
-    resizeText(input, width) { input.clientWidth = width; for (const observer of resizeObservers) if (observer.targets.has(input)) observer.callback([{ target: input }]); },
+    get, storage, downloaded, windowListeners, findField, findButton, confirmations, frame, background, pause,
+    resizeText(input, width) { input.clientWidth = width; for (const observer of resizeObservers) if (observer.targets.has(input)) observer.callback([{ target: input }]); frame(); },
     resizeGraphNode(id, width, height) {
       measureNodes[id] = { width, height };
       const target = get("graph-world").children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === id);
@@ -129,8 +146,12 @@ async function load(t, { draft, panels, api, measureNodes = {}, failStorage = fa
       return prevented;
     },
     data: () => JSON.parse(storage.get(DRAFT_KEY)).story,
-    async input(parent, label, value, event = "input") { const input = findField(parent, label); input.value = value; await input.fire(event); },
-    async flush() { while (timers.size) { const [id, timer] = timers.entries().next().value; timers.delete(id); await timer.fn(); } },
+    async input(parent, label, value, event = "input") {
+      const input = findField(parent, label); input.value = value; await input.fire(event); frame(); await pause();
+      const draft = [...timers].find(([, timer]) => timer.delay === 350);
+      if (draft) { timers.delete(draft[0]); await draft[1].fn(); }
+    },
+    async flush() { frame(); while (timers.size) { const [id, timer] = timers.entries().next().value; timers.delete(id); await timer.fn(); frame(); } },
     async tick(delay) { const entry = [...timers].find(([, timer]) => timer.delay === delay); assert.ok(entry, `Mangler timer på ${delay} ms`); timers.delete(entry[0]); await entry[1].fn(); },
     async chooseNode(id) {
       const button = get("graph-world").children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === id);
@@ -248,6 +269,126 @@ test("effekter og koblingsforhåndsvisning beholder eksisterende piler", async t
   assert.equal(layer.children.find(node => node.hasClass("pending-link")), pending);
   assert.deepEqual(layer.children.filter(node => node.tagName === "path" && !node.hasClass("pending-link")), paths);
   await ui.shortcut("Escape"); assert.equal(layer.children.some(node => node.hasClass("pending-link")), false);
+});
+
+test("feltet oppdateres straks mens kart og kontroll venter til skrivepausen", async t => {
+  const ui = await load(t), world = ui.get("graph-world"), layer = world.querySelector("svg");
+  const blocks = world.children.filter(item => item.hasClass("graph-node"));
+  const paths = layer.children.filter(item => item.tagName === "path");
+  const input = ui.findField(ui.get("node-form"), "Hendelsestekst"), saved = ui.storage.get(DRAFT_KEY);
+  const preview = blocks.find(item => item.dataset.nodeId === demo.start).children[1];
+  const before = preview.textContent;
+  const clone = t.mock.method(globalThis, "structuredClone");
+  for (const text of ["F", "Fo", "For", "Fort", "Fortelling"]) { input.value = text; await input.fire("input"); }
+  assert.equal(preview.textContent, before); assert.equal(ui.storage.get(DRAFT_KEY), saved);
+  assert.ok(clone.mock.calls.every(call => !call.arguments[0]?.story), "Ingen hele prosjektkopier under skriving");
+  ui.frame();
+  assert.equal(preview.textContent, before, "Kartet venter også gjennom nye skjermbilder");
+  assert.equal(input.value, "Fortelling");
+  await ui.pause();
+  assert.equal(preview.textContent, "Fortelling");
+  assert.deepEqual(world.children.filter(item => item.hasClass("graph-node")), blocks);
+  assert.deepEqual(layer.children.filter(item => item.tagName === "path"), paths);
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst"), input);
+  await ui.tick(350); assert.equal(ui.data().nodes[0].text, "Fortelling");
+});
+
+test("redigering av én piltekst beholder de andre SVG-tekstene og alle pilstier", async t => {
+  const ui = await load(t), layer = ui.get("graph-world").querySelector("svg");
+  const paths = layer.children.filter(item => item.tagName === "path"), labels = layer.children.filter(item => item.tagName === "text");
+  await ui.input(ui.get("node-form"), "Tekst på valget", "Dette er en endret valgtekst med flere ord");
+  const next = layer.children.filter(item => item.tagName === "text");
+  assert.deepEqual(layer.children.filter(item => item.tagName === "path"), paths);
+  assert.equal(next.length, labels.length);
+  assert.equal(labels.filter(label => next.includes(label)).length, labels.length - 1);
+  assert.match(layer.textContent, /Dette er en endret valgtekst/);
+});
+
+test("tittelendring gjenbruker kartblokken og blokklisteraden, også når størrelsen endres", async t => {
+  const ui = await load(t), world = ui.get("graph-world"), blocks = world.children.filter(item => item.hasClass("graph-node"));
+  const rows = [...ui.get("node-list").children], title = "Dette er en lang og helt synlig hendelsestittel";
+  await ui.input(ui.get("node-form"), "Tittel", title);
+  assert.deepEqual(world.children.filter(item => item.hasClass("graph-node")), blocks);
+  assert.deepEqual(ui.get("node-list").children, rows);
+  assert.equal(blocks[0].children[0].children[0].textContent, title);
+  assert.match(rows[0].textContent, new RegExp(title));
+  ui.resizeGraphNode(demo.start, 700, 140);
+  const source = JSON.parse(ui.storage.get(DRAFT_KEY)).positions[demo.start];
+  const port = world.children.find(item => item.hasClass("connection-output") && item.dataset.nodeId === demo.start);
+  assert.equal(parseFloat(port.style.left), source.x + 700 / 3 - 14);
+  assert.deepEqual(world.children.filter(item => item.hasClass("graph-node")), blocks);
+});
+
+test("mange pekerhendelser endrer bare forhåndsvisningslinjen én gang per skjermbilde", async t => {
+  const ui = await load(t), viewport = ui.get("graph-viewport"), world = ui.get("graph-world"), layer = world.querySelector("svg");
+  await world.children.find(item => item.hasClass("connection-output")).click();
+  const pending = layer.children.find(item => item.hasClass("pending-link"));
+  const pathWrite = t.mock.method(pending, "setAttribute"), bounds = t.mock.method(viewport, "getBoundingClientRect");
+  const otherWrites = layer.children.filter(item => item !== pending).map(item => t.mock.method(item, "setAttribute"));
+  for (let i = 0; i < 40; i++) await viewport.fire("pointermove", { clientX: 400 + i, clientY: 600 + i });
+  assert.equal(pathWrite.mock.callCount(), 0); assert.equal(bounds.mock.callCount(), 0);
+  ui.frame();
+  assert.equal(pathWrite.mock.callCount(), 1); assert.equal(bounds.mock.callCount(), 1);
+  assert.ok(otherWrites.every(write => write.mock.callCount() === 0));
+  assert.deepEqual(pending.attributes.d.match(/-?\d+(?:\.\d+)?/g).slice(-2).map(Number), [439, 639]);
+  await viewport.fire("pointermove", { clientX: 800, clientY: 900 });
+  await ui.shortcut("Escape"); ui.frame();
+  assert.equal(pathWrite.mock.callCount(), 1); assert.equal(layer.children.includes(pending), false);
+});
+
+test("ventende karttekst avbryter ikke en kobling som nettopp er startet", async t => {
+  const ui = await load(t), world = ui.get("graph-world"), layer = world.querySelector("svg");
+  const input = ui.findField(ui.get("node-form"), "Tekst på valget");
+  input.value = "Ny tekst før kobling"; await input.fire("input");
+  await world.children.find(item => item.hasClass("connection-output")).click();
+  const pending = layer.children.find(item => item.hasClass("pending-link"));
+  ui.frame(); assert.equal(layer.children.includes(pending), true);
+  assert.equal(world.dataset.connecting, "true");
+  await ui.shortcut("Escape"); await ui.pause();
+  assert.match(layer.textContent, /Ny tekst før kobling/);
+  assert.equal(layer.children.includes(pending), false);
+});
+
+test("eksport og lukking bruker siste tekst selv før kartoppdatering og utkastlagring", async t => {
+  const ui = await load(t), input = ui.findField(ui.get("node-form"), "Hendelsestekst");
+  input.value = "Siste tekst før lagring"; await input.fire("input");
+  await ui.get("save-project").click();
+  assert.equal(JSON.parse(await ui.downloaded[0].text()).story.nodes[0].text, input.value);
+  await ui.windowListeners.beforeunload({ preventDefault() { assert.fail("Utkastet kunne lagres"); } });
+  assert.equal(ui.data().nodes[0].text, input.value);
+  input.value = ""; await input.fire("input"); await ui.get("play").click();
+  assert.match(ui.get("notice").textContent, /Testspill krever/);
+});
+
+test("ny skriving forkaster ventende piltekst og validering fra en eldre skrivepause", async t => {
+  const ui = await load(t), form = ui.get("node-form"), layer = ui.get("graph-world").querySelector("svg");
+  const choice = ui.findField(form, "Tekst på valget"), text = ui.findField(form, "Hendelsestekst");
+  choice.value = "Mellomtekst som skal forkastes"; await choice.fire("input");
+  text.value = ""; await text.fire("input");
+  await ui.tick(300); ui.frame(); // Background jobs are queued, not completed.
+  choice.value = "Den nyeste valgteksten"; await choice.fire("input");
+  text.value = "Ferdig og gyldig hendelsestekst"; await text.fire("input");
+  await ui.background();
+  assert.doesNotMatch(layer.textContent, /Mellomtekst/);
+  assert.match(ui.get("validation-summary").textContent, /gyldig/);
+  await ui.pause();
+  assert.match(layer.textContent, /Den nyeste valgteksten/);
+  assert.match(ui.get("validation-summary").textContent, /gyldig/);
+  assert.equal(ui.findField(form, "Hendelsestekst"), text);
+});
+
+test("menyvalg og blokkbytte bruker siste tekst uten å vente på skrivepausen", async t => {
+  const ui = await load(t), form = ui.get("node-form"), text = ui.findField(form, "Hendelsestekst");
+  text.value = "Siste tekst før et menyvalg"; await text.fire("input");
+  const next = ui.findField(form, "Neste blokk"); next.value = "end_home"; await next.fire("change");
+  assert.equal(ui.data().nodes[0].choices[0].next, "end_home");
+  assert.equal(ui.data().nodes[0].text, text.value);
+  text.value = "Siste tekst før blokkbytte"; await text.fire("input");
+  await ui.chooseNode("end_home");
+  const start = ui.get("graph-world").children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === demo.start);
+  assert.equal(start.children[1].textContent, text.value);
+  await ui.get("save-project").click();
+  assert.equal(JSON.parse(await ui.downloaded[0].text()).story.nodes[0].text, text.value);
 });
 
 test("betingelseseditoren velger tekst- og tallvariabler og tegner forståelig piltekst", async t => {
@@ -534,6 +675,7 @@ test("snapping følger kartkoordinatene etter zoom og panorering og lagres med p
   const node = world.children.find(item => item.hasClass("graph-node"));
   await node.fire("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 2 });
   await viewport.fire("pointermove", { clientX: 150, clientY: 130 });
+  ui.frame();
   assert.equal(node.style.left, "154px"); assert.equal(node.style.top, "132px");
   await viewport.fire("pointerup", { type: "pointerup" });
   assert.deepEqual(JSON.parse(ui.storage.get(DRAFT_KEY)).positions.expedition_party, { x: 154, y: 132 });
@@ -716,6 +858,7 @@ test("dra fra valgpunkt til blokk tegner en kobling ved zoom og panorering", asy
   const output = world.children.find(item => item.hasClass("connection-output") && item.dataset.nodeId === "departure" && item.dataset.index === "0");
   await output.fire("pointerdown", { button: 0, pointerId: 1, preventDefault() {} });
   await viewport.fire("pointermove", { clientX: 150, clientY: 130 });
+  ui.frame();
   const pending = world.querySelector("svg").children.find(item => item.attributes.class === "pending-link");
   const endpoint = pending.attributes.d.match(/-?\d+(?:\.\d+)?/g).slice(-2).map(Number);
   assert.ok(Math.abs(endpoint[0] - 360) < 1e-8); assert.ok(Math.abs(endpoint[1] - 260) < 1e-8);
@@ -934,12 +1077,49 @@ test("samarbeid velger navn, lagrer felles, viser andres markering og bevarer lo
   assert.equal(project.story.nodes[0].text, "Min felles endring");
   assert.equal(ui.storage.get(DRAFT_KEY), localDraft);
   const input = ui.findField(ui.get("node-form"), "Hendelsestekst"); input.focus();
+  const blocks = ui.get("graph-world").children.filter(item => item.hasClass("graph-node"));
   project.story.nodes[3].text = "En annen blokk ble oppdatert"; versions["node:departure"]++; revision++;
   await ui.tick(4000);
   assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst"), input);
+  assert.deepEqual(ui.get("graph-world").children.filter(item => item.hasClass("graph-node")), blocks);
   assert.equal(document.activeElement, input);
   await ui.get("leave-shared").click();
   assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst").value, "Mitt lokale utkast");
+});
+
+test("pågående tekstkomposisjon utsetter samarbeidsmottak til teksten er ferdig", async t => {
+  const project = { format: 1, layoutVersion: LAYOUT_VERSION, story: copyDemo(), positions: {} }, calls = [];
+  const versions = Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1]));
+  const ui = await load(t, { api: async body => { calls.push(body.action); return { body: { ok: true, project, revision: 1, versions, peers: [] } }; } });
+  await ui.get("collaborate").click(); await ui.findButton(ui.get("user-options"), "Albin").click();
+  const input = ui.findField(ui.get("node-form"), "Hendelsestekst");
+  await input.fire("compositionstart"); await ui.tick(4000);
+  assert.deepEqual(calls, ["poll"]);
+  await input.fire("compositionend"); await ui.tick(4000);
+  assert.deepEqual(calls, ["poll", "poll"]);
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst"), input);
+});
+
+test("samarbeidssvar midt i skriving venter og bevarer det aktive tekstfeltet", async t => {
+  const project = { format: 1, layoutVersion: LAYOUT_VERSION, story: copyDemo(), positions: {} };
+  const versions = Object.fromEntries(Object.keys(entities(project)).map(key => [key, 1]));
+  let requests = 0, release;
+  const ui = await load(t, { api: async body => {
+    if (body.action === "leave") return { body: { ok: true } };
+    if (!requests++) return { body: { ok: true, project, revision: 1, versions, peers: [] } };
+    return new Promise(resolve => { release = () => resolve({ body: { ok: true, revision: 2, peers: [{ name: "Peter", nodeId: "departure" }],
+      changes: [{ key: "node:departure", version: 2, value: { node: { ...project.story.nodes[3], text: "Peters nyeste tekst" }, position: null } }] } }); });
+  } });
+  await ui.get("collaborate").click(); await ui.findButton(ui.get("user-options"), "Albin").click();
+  const pending = ui.tick(4000), input = ui.findField(ui.get("node-form"), "Hendelsestekst");
+  input.focus(); input.value = "Min pågående skriving"; await input.fire("input");
+  release(); await pending;
+  const other = ui.get("graph-world").children.find(item => item.hasClass("graph-node") && item.dataset.nodeId === "departure");
+  assert.doesNotMatch(other.textContent, /Peters nyeste tekst|Peter$/);
+  await ui.pause();
+  assert.match(other.textContent, /Peters nyeste tekst/); assert.match(other.textContent, /Peter/);
+  assert.equal(ui.findField(ui.get("node-form"), "Hendelsestekst"), input);
+  assert.equal(document.activeElement, input); assert.equal(input.value, "Min pågående skriving");
 });
 
 test("tomt fellesprosjekt opprettes først når brukeren deler utkastet uttrykkelig", async t => {

@@ -393,6 +393,17 @@ Cloudflare Workers og D1 er et alternativ dersom NTNUs hosting viser seg å ha b
 
 ## Utviklingsplan
 
+### Midlertidig arbeidsliste – serveroptimalisering (utsatt)
+
+Gjennomføres senere, når ikke alle jobber samtidig i editoren. Ingen av punktene skal endre serveroppsettet under den pågående historieskrivingen.
+
+- [ ] La en vellykket lagring telle som oppdateringssjekk: neste ordinære sjekk kommer fire sekunder etter lagringen.
+- [ ] Pause periodiske sjekker i skjulte faner etter at ventende endringer er lagret. Sjekk straks fanen blir synlig igjen.
+- [ ] Fjern den ekstra tabellkontrollen per forespørsel. Bruk det vanlige oppslaget til å oppdage behov for førstegangsoppsett.
+- [ ] Oppdater tilstedeværelse straks valgt blokk endres, men forny ellers tidsstempelet omtrent hvert tolvte sekund.
+
+Prioriter de to første punktene. Aktive faner beholder oppdatering hvert fjerde sekund. Lagring per blokk i databasen vurderes senere dersom målinger viser et konkret behov.
+
 ### Fase 1 – Arkitektur
 
 - Planlegg spillmotoren.

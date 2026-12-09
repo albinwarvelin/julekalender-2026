@@ -92,28 +92,67 @@ function renameLinks(story, from, to) {
   }
 }
 
-export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
-  let current = { story: structuredClone(input), positions: cleanPositions(positions), layoutVersion: LAYOUT_VERSION };
+export function createEditor(input, positions = {}, { idSuffix = "", history = true } = {}) {
+  // Reads share immutable state. Only snapshots intended for export or external
+  // mutation need a deep copy; ordinary edits copy the affected entity.
+  function freeze(value) {
+    if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+    for (const item of Object.values(value)) freeze(item);
+    return Object.freeze(value);
+  }
+  let current = freeze({ story: structuredClone(input), positions: cleanPositions(positions), layoutVersion: LAYOUT_VERSION });
   const undo = [];
   const redo = [];
   let lastGroup;
   const snapshot = () => structuredClone(current);
-  function change(edit, group) {
-    const next = snapshot();
-    edit(next.story, next.positions);
-    if (JSON.stringify(next) === JSON.stringify(current)) return;
-    if (!group || group !== lastGroup) {
-      undo.push(snapshot());
+  function commit(next, group) {
+    if (history && (!group || group !== lastGroup)) {
+      undo.push(current);
       if (undo.length > 80) undo.shift();
     }
     redo.length = 0;
-    current = next;
+    current = freeze(next);
     lastGroup = group;
   }
+  function change(edit, group) {
+    const next = snapshot();
+    edit(next.story, next.positions);
+    if (JSON.stringify(next) !== JSON.stringify(current)) commit(next, group);
+  }
+  function changeNode(id, edit, group) {
+    const index = current.story.nodes.findIndex(node => node.id === id);
+    if (index < 0) throw new Error("Blokken finnes ikke.");
+    const node = structuredClone(current.story.nodes[index]);
+    edit(node);
+    if (node.id !== id) throw new Error("Bruk rename for å endre blokk-ID.");
+    if (JSON.stringify(node) === JSON.stringify(current.story.nodes[index])) return;
+    const nodes = [...current.story.nodes]; nodes[index] = node;
+    commit({ ...current, story: { ...current.story, nodes } }, group);
+  }
+  function changeMeta(edit, group) {
+    const { nodes, ...meta } = current.story;
+    const next = { ...structuredClone(meta), nodes };
+    edit(next);
+    const { nodes: nextNodes, ...nextMeta } = next;
+    if (nextNodes !== nodes) throw new Error("Bruk change for å endre blokkrekkefølgen.");
+    if (JSON.stringify(meta) !== JSON.stringify(nextMeta)) commit({ ...current, story: next }, group);
+  }
   return {
-    snapshot,
+    snapshot, read: () => current, changeNode, changeMeta,
+    move(id, point) {
+      if (!current.story.nodes.some(node => node.id === id)) throw new Error("Blokken finnes ikke.");
+      const position = cleanPositions({ [id]: point })[id];
+      if (!position) throw new Error("Ugyldig blokkplassering.");
+      if (current.positions[id]?.x === position.x && current.positions[id]?.y === position.y) return;
+      commit({ ...current, positions: { ...current.positions, [id]: position } });
+    },
     replace(snapshot) {
-      current = { story: structuredClone(snapshot.story), positions: cleanPositions(snapshot.positions), layoutVersion: LAYOUT_VERSION };
+      const previous = new Map(current.story.nodes.map(node => [node.id, node]));
+      const { nodes, ...meta } = snapshot.story;
+      current = freeze({ story: { ...structuredClone(meta), nodes: nodes.map(node => {
+        const old = previous.get(node.id);
+        return old && JSON.stringify(old) === JSON.stringify(node) ? old : structuredClone(node);
+      }) }, positions: cleanPositions(snapshot.positions), layoutVersion: LAYOUT_VERSION });
       undo.length = 0; redo.length = 0; lastGroup = undefined;
     },
     change,
@@ -122,11 +161,11 @@ export function createEditor(input, positions = {}, { idSuffix = "" } = {}) {
     canRedo: () => redo.length > 0,
     undo() {
       if (!undo.length) return;
-      redo.push(snapshot()); current = undo.pop(); lastGroup = undefined;
+      redo.push(current); current = undo.pop(); lastGroup = undefined;
     },
     redo() {
       if (!redo.length) return;
-      undo.push(snapshot()); current = redo.pop(); lastGroup = undefined;
+      undo.push(current); current = redo.pop(); lastGroup = undefined;
     },
     rename(from, to) {
       if (!ID.test(to)) throw new Error("Bruk små engelske bokstaver (a–z), tall og understrek (_). Start med en bokstav, for eksempel vaking_1.");

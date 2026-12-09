@@ -1,10 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLinkRouter, crossingGaps, linkLabel, placeLinkLabel, routeConnections, routingScore, roundedPath } from "../public/editor/routing.js";
+import { createLinkRouter, crossingGaps, labelConnections, linkLabel, placeLinkLabel, routeConnectionPaths, routeConnections, routingScore, roundedPath } from "../public/editor/routing.js";
 import { arrangeGraph, links, nodeDimensions } from "../public/editor/model.js";
 import { demo } from "./helpers.js";
 
 const block = (x, y) => ({ x, y, width: 216, height: 108 });
+test("ny piltekst beholder uendrede plasseringer og finner plass uten å dekke dem", () => {
+  const blocks = { a: block(0, 0), b: block(0, 400), c: block(500, 0), d: block(500, 400) };
+  const routes = routeConnectionPaths([{ from: "a", to: "b", index: 0, label: "Fortsett" }, { from: "c", to: "d", index: 0, label: "Et annet valg" }], blocks);
+  const before = labelConnections(routes, blocks);
+  const after = labelConnections(routes.map((edge, index) => index ? edge : { ...edge, label: "En lengre tekst som trenger flere linjer" }), blocks, undefined, before);
+  assert.equal(after[1], before[1]); assert.notEqual(after[0].label, before[0].label);
+  assert.equal(after[0].points, before[0].points);
+  const [a, b] = after.map(edge => edge.label);
+  assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+});
 const output = (node, fraction = 0.5) => ({ x: node.x + node.width * fraction, y: node.y + node.height + 14 });
 const input = node => ({ x: node.x + node.width / 2, y: node.y - 14 });
 function outside(points, blocks) {

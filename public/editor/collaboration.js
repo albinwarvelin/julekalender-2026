@@ -22,8 +22,8 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
   const status = text => { if (!stopped) onStatus(text); };
   function apply(result, sent = [], force = false) {
     if (stopped) return;
+    if (editor && !canReceive()) { deferred = { result, sent, force }; return; }
     onPeers(result.peers ?? []);
-    if (!force && !canReceive()) { deferred = { result, sent }; return; }
     if (!Object.hasOwn(result, "project") && !Object.hasOwn(result, "changes")) return;
     if (!editor || force) {
       if (!result.project) throw new Error("Fellesprosjektet er ikke opprettet ennå.");
@@ -35,6 +35,15 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
       if (conflicts.length) onConflict("En berørt blokk er endret av noen andre. Nyeste versjon av blokken er lastet inn; andre endringer beholdes.");
     }
     onState(editor);
+  }
+  function resume() {
+    if (stopped || busy || !canReceive() || !deferred) return false;
+    const pending = deferred; deferred = null;
+    try {
+      apply(pending.result, pending.sent, pending.force);
+      if (pending.sent.length) status(editor.hasChanges() ? "Ulagrede endringer · Lagrer automatisk …" : "Alle endringer er lagret i fellesprosjektet");
+    } catch (error) { failure(error); }
+    return true;
   }
   function later() {
     cancel(timer);
@@ -54,7 +63,7 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
     if (stopped || busy || !canReceive()) { later(); return; }
     busy = true;
     try {
-      if (deferred) { const pending = deferred; deferred = null; apply(pending.result, pending.sent); }
+      if (deferred) { const pending = deferred; deferred = null; apply(pending.result, pending.sent, pending.force); }
       if (offline) await latest();
       else {
         const result = await request(body("poll", { revision: editor.revision(), delta: true }));
@@ -70,13 +79,13 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
     busy = true;
     try {
       if (offline) { await latest(); return; }
-      if (deferred) { const pending = deferred; deferred = null; apply(pending.result, pending.sent); }
+      if (deferred) { const pending = deferred; deferred = null; apply(pending.result, pending.sent, pending.force); }
       const changes = editor.changes();
       if (!changes.length) { status("Alle endringer er lagret i fellesprosjektet"); return; }
       status("Lagrer i fellesprosjektet …");
       const result = await request(body("save", { changes, revision: editor.revision(), delta: true }));
       apply(result, changes);
-      status(editor.changes().length ? "Lagrer nye endringer …" : "Alle endringer er lagret i fellesprosjektet");
+      if (!deferred) status(editor.hasChanges() ? "Lagrer nye endringer …" : "Alle endringer er lagret i fellesprosjektet");
     } catch (error) {
       if (error.status === 409) {
         try { apply(await request(body("poll", { revision: editor.revision(), delta: true }))); onConflict(error.message); }
@@ -84,7 +93,7 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
       } else failure(error);
     } finally {
       busy = false;
-      if (!offline && editor?.changes().length && !stopped) saveTimer = schedule(() => flush(), 750);
+      if (!offline && editor?.hasChanges() && !stopped) saveTimer = schedule(() => flush(), 750);
     }
   }
   return {
@@ -104,10 +113,10 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
     },
     selected(id) { selected = id; },
     changed() { cancel(saveTimer); status("Ulagrede endringer · Lagrer automatisk …"); saveTimer = schedule(() => flush(), 750); },
-    flush, poll,
+    flush, poll, resume,
     async replace(project) {
       await flush();
-      if (busy || offline || editor.changes().length) throw new Error("Vent til pågående endringer er lagret før du erstatter fellesprosjektet.");
+      if (busy || offline || editor.hasChanges()) throw new Error("Vent til pågående endringer er lagret før du erstatter fellesprosjektet.");
       readDraft(JSON.stringify(project)); busy = true;
       try {
         const result = await request(body("replace", { revision: editor.revision(), project }));
@@ -117,7 +126,7 @@ export function createCollaboration({ request = editorRequest, onState, onStatus
         failure(error); throw error;
       } finally { busy = false; }
     },
-    stop() { stopped = true; cancel(timer); cancel(saveTimer); void request(body("leave")).catch(() => {}); },
-    pending: () => Boolean(editor?.changes().length || busy),
+    stop() { stopped = true; deferred = null; cancel(timer); cancel(saveTimer); void request(body("leave")).catch(() => {}); },
+    pending: () => Boolean(editor?.hasChanges() || busy || deferred?.sent.length),
   };
 }

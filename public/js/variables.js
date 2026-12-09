@@ -27,14 +27,21 @@ export function inputValues(fields, definitions, values) {
   return result;
 }
 
-export function validateVariables(story, { nodes, outgoing, reachable, reverse, paths }, issue) {
+export function validateVariables(...args) {
+  const steps = validateVariableSteps(...args);
+  while (!steps.next().done) { /* Synchronous callers use the same checks. */ }
+}
+
+export function* validateVariableSteps(story, { nodes, outgoing, reachable, reverse, paths }, issue) {
   const definitions = story.variables ?? {}, all = Object.keys(definitions), initial = story.initialState.variables ?? {};
   for (const [id, value] of Object.entries(initial)) {
+    yield;
     if (!Object.hasOwn(definitions, id)) issue("unknown-variable", `/initialState/variables/${id}`, `Ukjent variabel @${id}.`);
     else if (definitions[id].type === "number" ? typeof value !== "number" || !Number.isFinite(value) : typeof value !== "string" || !value.trim()) issue("variable-value", `/initialState/variables/${id}`, `Startverdien for @${id} har feil type eller er tom.`);
   }
   const supplied = new Map();
   for (const node of nodes.values()) {
+    yield;
     const fields = isInput(node) ? node.fields : [], seen = new Set();
     for (const [index, field] of fields.entries()) {
       const path = `${paths.get(node.id)}/fields/${index}/variable`;
@@ -53,6 +60,7 @@ export function validateVariables(story, { nodes, outgoing, reachable, reverse, 
   while (changed) {
     changed = false;
     for (const id of reachable) {
+      yield;
       if (id === story.start) continue;
       const parents = reverse.get(id).filter(parent => reachable.has(parent));
       const next = new Set(all.filter(name => parents.length && parents.every(parent => available.get(parent).has(name) || supplied.get(parent).has(name))));
@@ -60,6 +68,7 @@ export function validateVariables(story, { nodes, outgoing, reachable, reverse, 
     }
   }
   for (const node of nodes.values()) {
+    yield;
     const path = paths.get(node.id), texts = [["title", node.title], ["text", node.text], ["location", node.location]];
     for (const [index, choice] of (node.choices ?? []).entries()) {
       texts.push([`choices/${index}/text`, choice.text], [`choices/${index}/hint`, choice.hint], [`choices/${index}/unavailable/reason`, choice.unavailable?.reason]);

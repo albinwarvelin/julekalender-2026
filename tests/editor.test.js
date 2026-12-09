@@ -4,6 +4,39 @@ import { copyDemo, demo, loopStory, randomStory } from "./helpers.js";
 import { validateStory } from "../public/js/validation.js";
 import { createEditor, defaultCondition, DRAFT_KEY, exportProject, exportStory, GRID_SIZE, layoutGraph, LAYOUT_VERSION, links, newStory, nodeDimensions, parseStory, readDraft, saveDraft, snapPosition, startPreview } from "../public/editor/model.js";
 
+test("målrettet redigering deler uendret tilstand og holder lesninger og angrehistorikk skrivebeskyttet", t => {
+  const editor = createEditor(demo), before = editor.read();
+  const clones = t.mock.method(globalThis, "structuredClone");
+  editor.changeNode(demo.start, node => { node.text = "Ny tekst"; }, "text");
+  const after = editor.read();
+  assert.equal(clones.mock.callCount(), 1, "Bare den redigerte blokken kopieres");
+  assert.equal(after.story.nodes[1], before.story.nodes[1]);
+  assert.equal(after.story.stats, before.story.stats); assert.equal(after.positions, before.positions);
+  assert.throws(() => { after.story.nodes[1].text = "Utenom modellen"; }, TypeError);
+  assert.throws(() => editor.changeNode(demo.start, node => { node.id = "other"; }), /rename/);
+  assert.equal(editor.read(), after);
+  editor.changeNode(demo.start, node => { node.text = "Ny tekst"; }, "text");
+  assert.equal(editor.read(), after, "En tom endring lager ingen ny tilstand");
+  editor.undo(); assert.equal(editor.read(), before);
+  editor.redo(); assert.equal(editor.read(), after);
+  const exported = editor.snapshot(); exported.story.nodes[0].text = "Ekstern kopi";
+  assert.equal(editor.read().story.nodes[0].text, "Ny tekst");
+});
+
+test("metadata og flytting bevarer blokkene og kan angres hver for seg", () => {
+  const editor = createEditor(demo), nodes = editor.read().story.nodes;
+  editor.changeMeta(story => { story.title = "Ny tittel"; });
+  assert.equal(editor.read().story.nodes, nodes);
+  editor.move(demo.start, { x: 22, y: -44 });
+  assert.equal(editor.read().story.nodes, nodes);
+  assert.deepEqual(editor.read().positions[demo.start], { x: 22, y: -44 });
+  editor.undo(); assert.equal(editor.read().positions[demo.start], undefined);
+  assert.equal(editor.read().story.title, "Ny tittel");
+  editor.undo(); assert.equal(editor.read().story.title, demo.title);
+  assert.throws(() => editor.changeMeta(story => { story.nodes[0].text = "Feil vei"; }), TypeError);
+  assert.equal(editor.read().story.nodes, nodes);
+});
+
 test("en ny historie er gyldig og kan spilles til avslutning uten demoens innhold", () => {
   const data = newStory(); assert.equal(validateStory(data).valid, true);
   const game = startPreview(data); const view = game.getView();
