@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), "../public"));
 const port = Number(process.argv[2] ?? 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Porten må være et heltall fra 1 til 65535.");
-const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm" };
 function inside(filename) {
   const path = relative(root, filename);
   return !isAbsolute(path) && path !== ".." && !path.startsWith("..\\") && !path.startsWith("../");
@@ -37,7 +37,7 @@ const server = createServer(async (request, response) => {
     if (!inside(filename)) { reply(403, "Ingen tilgang."); return; }
     const data = await readFile(filename);
     response.writeHead(200, {
-      "Content-Type": `${mime[extname(filename)] ?? "application/octet-stream"}; charset=utf-8`,
+      "Content-Type": `${mime[extname(filename)] ?? "application/octet-stream"}${extname(filename) === ".wasm" ? "" : "; charset=utf-8"}`,
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     });

@@ -4,7 +4,7 @@ import { newStory, createEditor, defaultCondition, exportProject, links, readDra
 import { createGame } from "../public/js/engine.js";
 import { validateStory } from "../public/js/validation.js";
 import { interpolate, normalizeText, textConditionGroups, variableReferences } from "../public/js/variables.js";
-import { inputStory } from "./helpers.js";
+import { inputStory, loopStory } from "./helpers.js";
 
 function conditionalStory(condition = { variable: "name", op: "contains", value: "sara" }) {
   const story = inputStory(); story.nodes[0].next = "name_check";
@@ -13,6 +13,89 @@ function conditionalStory(condition = { variable: "name", op: "contains", value:
     { id: "name_check", type: "check", title: "Navnesjekk", cases: [{ id: "match", when: condition, next: "matched" }], fallback: { next: "ending" } });
   return story;
 }
+
+test("stats, flagg og poeng settes inn i alle visningstekster med oppdatert verdi etter valg", () => {
+  const story = loopStory(), room = story.nodes[0];
+  story.initialState.stats.focus = 1.2000000000000002;
+  story.initialState.score = 2.345;
+  story.initialState.flags.helped = false;
+  room.title = "Fokus @stats.focus";
+  room.text = "Fokus: @stats.focus. Hjulpet: @flags.helped. Poeng: @score.";
+  room.location = "Rom @stats.focus";
+  room.choices[0].text = "Velg ved @stats.focus";
+  room.choices[0].hint = "Hjulpet: @flags.helped";
+  room.choices[0].effects = { stats: { focus: 0.2 }, flags: { helped: true }, score: 0.1 };
+  Object.assign(room.choices[1], { availableIf: { stat: "focus", op: "gte", value: 9 }, unavailable: { mode: "disable", reason: "Fokus @stats.focus, hjulpet @flags.helped, poeng @score" } });
+  const original = structuredClone(story), game = createGame(story);
+  let view = game.getView();
+  assert.equal(view.title, "Fokus 1,2");
+  assert.equal(view.text, "Fokus: 1,2. Hjulpet: nei. Poeng: 2,35.");
+  assert.equal(view.location, "Rom 1,2");
+  assert.equal(view.choices[0].text, "Velg ved 1,2");
+  assert.equal(view.choices[0].hint, "Hjulpet: nei");
+  assert.equal(view.choices[1].disabledReason, "Fokus 1,2, hjulpet nei, poeng 2,35");
+  game.choose({ nodeId: "room", revision: 0, choiceId: "again" });
+  view = game.getView();
+  assert.equal(view.text, "Fokus: 1,4. Hjulpet: ja. Poeng: 2,45.");
+  assert.equal(view.choices[1].disabledReason, "Fokus 1,4, hjulpet ja, poeng 2,45");
+  assert.equal(game.getState().stats.focus, 1.2000000000000002 + 0.2);
+  assert.equal(game.getState().score, 2.345 + 0.1);
+  assert.deepEqual(story, original);
+});
+
+test("spørsmål og slutttekst kan bruke stats, flagg og poeng uten innsamling i en tidligere blokk", () => {
+  const story = inputStory();
+  story.stats.energy = { label: "Energi", min: 0, max: 100 };
+  story.initialState.stats.energy = 55;
+  story.initialState.flags.helped = false;
+  story.nodes[0].text = "Poeng: @score";
+  story.nodes[0].fields[0].prompt = "@score poeng, hjulpet @flags.helped. Navn?";
+  story.nodes[0].fields[1].prompt = "Energi @stats.energy. Alder?";
+  story.nodes[0].effects = { stats: { energy: -10 }, score: -1.25, flags: { helped: true } };
+  story.nodes[1].text = "@name: @stats.energy energi, @score poeng, hjulpet @flags.helped.";
+  const game = createGame(story);
+  assert.equal(game.getView().fields[0].prompt, "0 poeng, hjulpet nei. Navn?");
+  assert.equal(game.getView().fields[1].prompt, `Energi ${story.initialState.stats.energy}. Alder?`);
+  game.submit({ nodeId: "start", revision: 0, values: { name: "Albin", age: "25" } });
+  assert.equal(game.getView().text, `Albin: ${story.initialState.stats.energy - 10} energi, −1,25 poeng, hjulpet ja.`);
+});
+
+test("henvisninger bruker ID, skiller navnerom og tolker verken escape eller innsatte verdier på nytt", () => {
+  assert.equal(interpolate("@focus: @stats.focus, @flags.focus, @score. @@stats.focus @@flags.focus @@score @name", {
+    focus: "Variabel", name: "<b>@stats.focus</b>",
+  }, { stats: { focus: 2 }, flags: { focus: false }, score: -0.00001 }),
+  "Variabel: 2, nei, 0. @stats.focus @flags.focus @score <b>@stats.focus</b>");
+  assert.deepEqual(variableReferences("@name @stats.focus @flags.helped @@stats.focus @age"), ["name", "age"]);
+  assert.throws(() => interpolate("@stats.missing", {}, { stats: {} }), /@stats.missing mangler en verdi/);
+  assert.throws(() => interpolate("@flags.missing", {}, { flags: {} }), /@flags.missing mangler en verdi/);
+  const story = loopStory(); story.nodes[0].text = "@@stats.missing @@flags.missing";
+  assert.equal(createGame(story).getView().text, "@stats.missing @flags.missing");
+});
+
+test("ukjente stats, flagg og manglende ID gir feil i det konkrete tekstfeltet", () => {
+  for (const token of ["@stats.missing", "@flags.missing", "@stats.", "@flags.", "@stats.Fokus"]) {
+    for (const field of ["title", "text", "location", "choices/0/text", "choices/0/hint", "choices/0/unavailable/reason"]) {
+      const story = loopStory();
+      story.nodes[0].choices[0].availableIf = { stat: "focus", op: "gte", value: 0 };
+      story.nodes[0].choices[0].unavailable = { mode: "disable", reason: "Forklaring" };
+      const parts = field.split("/"), key = parts.pop();
+      parts.reduce((target, part) => target[part], story.nodes[0])[key] = token;
+      const result = validateStory(story);
+      assert.ok(result.errors.some(error => error.code === (token.startsWith("@stats") ? "unknown-stat" : "unknown-flag") && error.path === `/nodes/0/${field}`), `${token} i ${field}`);
+      assert.throws(() => createGame(story), { code: "invalid-story" });
+    }
+    const story = inputStory(); story.nodes[0].fields[0].prompt = token;
+    assert.ok(validateStory(story).errors.some(error => error.path === "/nodes/0/fields/0/prompt"));
+  }
+});
+
+test("en eksisterende variabel med ID score beholder betydningen og utfyllingskontrollen", () => {
+  const story = loopStory(); story.variables = { score: { label: "Egen verdi", type: "text" } };
+  story.nodes[0].text = "Egen verdi: @score";
+  assert.ok(validateStory(story).errors.some(error => error.code === "unset-variable"));
+  story.initialState.variables = { score: "Min verdi" };
+  assert.equal(createGame(story).getView().text, "Egen verdi: Min verdi");
+});
 
 test("kommaseparerte tekstverdier bevarer mellomrom, bokstavelige kommaer og andre tegn", () => {
   assert.deepEqual(textConditionGroups(" Sara, Peter , Isak "), [["Sara"], ["Peter"], ["Isak"]]);

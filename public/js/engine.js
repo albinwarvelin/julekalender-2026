@@ -123,34 +123,35 @@ export function createGame(input, { seed } = {}) {
 
   function getView() {
     const node = nodes.get(state.nodeId);
+    const text = value => interpolate(value, state.variables, state);
     const choices = [];
     for (const choice of node.choices ?? []) {
       const enabled = meets(choice.availableIf, state);
       if (!enabled && choice.unavailable.mode === "hide") continue;
       const target = nodes.get(choice.next);
-      const hint = [choice.hint ? interpolate(choice.hint, state.variables) : null,
+      const hint = [choice.hint ? text(choice.hint) : null,
         choice.showProbability && target.type === "random" ? `${formatNumber(target.probability)} % sannsynlighet for suksess` : null].filter(Boolean).join(" · ");
       choices.push({
         id: choice.id,
         number: choices.length + 1,
-        text: interpolate(choice.text, state.variables),
+        text: text(choice.text),
         hint: hint || null,
         enabled,
-        disabledReason: enabled ? null : interpolate(choice.unavailable.reason, state.variables),
+        disabledReason: enabled ? null : text(choice.unavailable.reason),
       });
     }
     return {
       nodeId: node.id,
       revision: state.history.length,
       type: node.type,
-      title: interpolate(node.title, state.variables),
-      text: interpolate(node.text, state.variables),
+      title: text(node.title),
+      text: text(node.text),
       time: node.showTime === false ? null : state.time,
-      location: state.location === null ? null : interpolate(state.location, state.variables),
+      location: state.location === null ? null : text(state.location),
       score: state.score,
       stats: Object.entries(story.stats).map(([id, definition]) => ({ id, ...definition, value: state.stats[id] })),
       choices,
-      fields: (node.fields ?? []).map(field => ({ ...field, ...story.variables[field.variable], prompt: interpolate(field.prompt, state.variables), value: state.variables[field.variable] ?? "" })),
+      fields: (node.fields ?? []).map(field => ({ ...field, ...story.variables[field.variable], prompt: text(field.prompt), value: state.variables[field.variable] ?? "" })),
       endingId: state.status === "ended" ? node.id : null,
       seed: state.status === "ended" ? state.seed : null,
     };

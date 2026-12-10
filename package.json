@@ -10,6 +10,7 @@
     "dev": "node scripts/serve.mjs",
     "dev:shared": "node scripts/serve-shared.mjs",
     "build:validator": "node scripts/build-validator.mjs",
+    "vendor:libavoid": "node scripts/vendor-libavoid.mjs",
     "pretest": "npm run build:validator",
     "test": "node --test",
     "prevalidate": "npm run build:validator",
@@ -17,5 +18,8 @@
   },
   "devDependencies": {
     "ajv": "8.20.0"
+  },
+  "dependencies": {
+    "libavoid-js": "0.5.0"
   }
 }

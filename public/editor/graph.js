@@ -1,7 +1,9 @@
-import { arrangeGraph, GRID_SIZE, layoutGraph, links, nodeDimensions, snapPosition } from "./model.js";
-import { crossingGaps, labelConnections, labelConnectionSteps, routeConnectionPaths, roundedPath } from "./routing.js";
+import { GRID_SIZE, layoutGraph, links, nodeDimensions, snapPosition } from "./model.js";
+import { labelConnections, labelConnectionSteps, roundedPath } from "./routing.js";
 import { formatNumber } from "../js/numbers.js";
 import { createBackgroundTask } from "./background.js";
+import { findPlacement } from "./placement.js";
+import { createGraphWorker } from "./worker-client.js";
 export { wrapLabel } from "./routing.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -13,30 +15,37 @@ function svg(tag, attributes = {}, text = "") {
   return node;
 }
 
-export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onConnect, canUpdate = () => true }) {
+export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onConnect, onError = () => {}, canUpdate = () => true }) {
   let zoom = 1;
   let camera = { x: 0, y: 0 };
   let data;
   let positions;
   let selected;
   let drag;
+  let dragFrame;
   let pan;
   let connection = null;
   const ports = new Map();
   const nodeElements = new Map();
   const nodeViews = new Map();
   let dimensions = {};
-  let plannedLayout, planShape;
   let pathsSignature, labelSignature, cachedPaths, cachedLinks, pendingPath, pendingFrame, linkLayer;
   let drawnPathsSignature, pendingLabels, deferLinks = false;
+  let labeledBlocks;
+  let requestedPaths, baseSignature, baseVersion = 0, baseBlocks, geometryEdges;
+  let liveBlocks, incidentRoutes = new Map();
+  let routingContext = 0;
+  let markersCreated = false;
+  const routeWorker = createGraphWorker({ coalesce: true }), layoutWorker = createGraphWorker();
+  let finishLayout;
+  function cancelLayout() {
+    layoutWorker.cancel();
+    finishLayout?.(null); finishLayout = undefined;
+  }
   const labelTask = createBackgroundTask({ canRun: () => canUpdate() && !drag && !pan && !connection });
   const drawnEdges = new Map(), measured = new Map();
   const topology = edges => edges.map(({ from, to, index }) => [from, to, index]);
   const layoutShape = () => JSON.stringify([data.start, data.nodes.map(node => node.id), topology(links(data)), dimensions]);
-  function automaticPlan() {
-    plannedLayout = arrangeGraph(data, dimensions); planShape = layoutShape();
-    return plannedLayout;
-  }
   const previewText = node => node.type === "random" ? `Lykkes ${formatNumber(node.probability)} % · Mislykkes ${formatNumber(100 - node.probability)} %` : node.text ?? `Betingelse med ${node.cases?.length ?? 0} utfall og Ellers.`;
   const nodeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
     let changed = false;
@@ -47,7 +56,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
         dimensions[id] = { width: target.offsetWidth, height: target.offsetHeight }; changed = true;
       }
     }
-    if (changed) { positionPorts(); drawLinks(deferLinks); }
+    if (changed && !drag) { positionPorts(); drawLinks(deferLinks); }
   }) : null;
   let peers = [], peersDirty = true;
   function showPeers() {
@@ -95,7 +104,7 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     return true;
   }
   function beginConnection(id, index, button) {
-    cancelConnection(); pan = null; drag = null;
+    cancelConnection(); cancelDrag(); pan = null;
     const point = sourcePoint(id, index);
     connection = { id, index, button, point: { x: point.x, y: point.y + 70 } };
     world.dataset.connecting = "true";
@@ -114,23 +123,26 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
   }
 
   function drawLinks(background = false) {
-    if (background && !canUpdate()) {
+    if (background && (!canUpdate() || drag || pan || connection)) {
       pendingLabels = undefined;
-      labelTask.start((function* () {})(), () => drawLinks(true));
+      labelTask.start((function* () {})(), () => drawLinks(true), onError);
       return;
     }
     const layer = linkLayer;
     const edges = links(data);
     const blocks = Object.fromEntries(data.nodes.map(node => [node.id, { ...positions[node.id], ...dimensions[node.id] }]));
-    // Compare an existing plan; editing a label must never run the three full
-    // automatic layout candidates. Refresh that plan only through layout().
-    const arranged = plannedLayout && planShape === layoutShape() && data.nodes.every(node => positions[node.id].x === plannedLayout.positions[node.id]?.x && positions[node.id].y === plannedLayout.positions[node.id]?.y);
-    const corridors = arranged ? plannedLayout.corridors : {};
-    const nextPaths = JSON.stringify([topology(edges), blocks, corridors]);
+    const geometry = JSON.stringify([topology(edges), blocks]);
+    if (geometry !== baseSignature) { baseSignature = geometry; baseVersion++; }
+    baseBlocks = blocks; geometryEdges = edges.map(({ from, to, index }) => ({ from, to, index }));
+    const nextPaths = `${baseVersion}/final`;
     const geometryChanged = nextPaths !== pathsSignature;
-    if (geometryChanged) {
-      cachedPaths = routeConnectionPaths(edges, blocks, corridors); pathsSignature = nextPaths;
-      labelSignature = undefined;
+    if (geometryChanged || requestedPaths !== nextPaths) {
+      if (requestedPaths !== nextPaths) {
+        labelTask.cancel(); pendingLabels = undefined;
+        requestRoutes(blocks, nextPaths, false, background);
+      }
+      for (const [key, view] of drawnEdges) styleEdge(view, { from: key.split("/")[0], invalid: view.invalid });
+      return;
     }
     function measure(line) {
       if (!measured.has(line)) {
@@ -145,50 +157,130 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     if (nextLabels !== labelSignature) {
       const current = new Map(edges.map(edge => [`${edge.from}/${edge.index}`, edge]));
       const routes = cachedPaths.map(edge => ({ ...edge, ...current.get(`${edge.from}/${edge.index}`) }));
-      if (background) {
+      if (background || typeof Worker === "function") {
         const signature = requestSignature;
         if (pendingLabels !== signature) {
           pendingLabels = signature;
-          labelTask.start(labelConnectionSteps(routes, blocks, measure, geometryChanged ? [] : cachedLinks), result => {
+          labelTask.start(labelConnectionSteps(routes, blocks, measure, cachedLinks, labeledBlocks), result => {
+            labeledBlocks = blocks;
             cachedLinks = result; labelSignature = nextLabels; pendingLabels = undefined;
             drawResolvedLinks();
+          }, error => {
+            pendingLabels = undefined;
+            onError(new Error(`Kunne ikke plassere piltekstene: ${error.message}`));
           });
         }
         return;
       }
       labelTask.cancel(); pendingLabels = undefined;
-      cachedLinks = labelConnections(routes, blocks, measure, geometryChanged ? [] : cachedLinks);
+      cachedLinks = labelConnections(routes, blocks, measure, cachedLinks, labeledBlocks); labeledBlocks = blocks;
       labelSignature = nextLabels;
     }
     drawResolvedLinks();
   }
+  function requestRoutes(blocks, signature, preview, background = true) {
+    requestedPaths = signature;
+    const version = baseVersion;
+    routeWorker.run("route", { edges: geometryEdges, blocks, preview, context: routingContext }, result => {
+      if (version !== baseVersion) return;
+      liveBlocks = blocks; incidentRoutes = new Map();
+      for (const edge of result.routes) for (const id of new Set([edge.from, edge.to])) {
+        if (!incidentRoutes.has(id)) incidentRoutes.set(id, []);
+        incidentRoutes.get(id).push(edge);
+      }
+      if (drag?.moved) { drawPreview(result.routes, blocks); return; }
+      if (preview || signature !== requestedPaths) return;
+      const old = new Map((cachedPaths ?? []).map(edge => [`${edge.from}/${edge.index}`, edge]));
+      cachedPaths = result.routes.map(edge => {
+        const before = old.get(`${edge.from}/${edge.index}`);
+        return { ...edge, points: before && JSON.stringify(before.points) === JSON.stringify(edge.points) ? before.points : edge.points };
+      });
+      pathsSignature = signature; labelSignature = undefined;
+      // Geometry is useful immediately, even while labels wait for a time slice.
+      removeMissingEdges(cachedPaths); drawPreview(cachedPaths, blocks);
+      if (result.routes.some(edge => edge.invalid)) onError(new Error("Noen linjer mangler fri vei. Flytt blokker som overlapper eller sperrer et koblingspunkt; stiplede linjer viser berørte forbindelser."));
+      drawLinks(background || typeof Worker === "function");
+    }, error => { if (signature === requestedPaths) requestedPaths = undefined; onError(error); });
+  }
+  function ensureMarkers() {
+    if (markersCreated) return;
+    markersCreated = true;
+    const defs = svg("defs");
+    for (const [id, className] of [["edge-arrow", ""], ["edge-arrow-selected", "selected-arrow"]]) {
+      const marker = svg("marker", { id, class: className, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
+      marker.append(svg("polygon", { points: "0,0 10,5 0,10" })); defs.append(marker);
+    }
+    linkLayer.append(defs);
+  }
+  function styleEdge(view, link) {
+    view.invalid = link.invalid;
+    const selectedClass = link.from === selected ? "selected-link" : "";
+    const edgeClass = `${selectedClass}${link.invalid ? " invalid-link" : ""}`.trim();
+    if (view.edge.getAttribute("class") !== edgeClass) view.edge.setAttribute("class", edgeClass);
+    const marker = link.from === selected ? "url(#edge-arrow-selected)" : "url(#edge-arrow)";
+    if (view.edge.getAttribute("marker-end") !== marker) view.edge.setAttribute("marker-end", marker);
+    return selectedClass;
+  }
+  function drawPreview(routes, blocks, raiseLabels = true) {
+    ensureMarkers();
+    for (const link of routes) {
+      const key = `${link.from}/${link.index}`;
+      let view = drawnEdges.get(key);
+      if (!view) {
+        const edge = svg("path"); edge.append(svg("title")); linkLayer.append(edge);
+        view = { edge, gaps: [] }; drawnEdges.set(key, view);
+      }
+      let points = link.points;
+      // Keep endpoints attached to the current pointer while the worker catches up.
+      if (drag?.moved && (link.from === drag.id || link.to === drag.id)) {
+        points = points.map(point => ({ ...point }));
+        const dx = drag.origin.x + drag.dx - blocks[drag.id].x, dy = drag.origin.y + drag.dy - blocks[drag.id].y;
+        if (link.from === drag.id) {
+          const start = { x: points[0].x + dx, y: points[0].y + dy };
+          points = [start, { x: start.x, y: points[0].y + 18 }, { x: points[0].x, y: points[0].y + 18 }, ...points];
+        }
+        if (link.to === drag.id) {
+          const end = points.at(-1), target = { x: end.x + dx, y: end.y + dy };
+          points = [...points, { x: end.x, y: target.y - 18 }, { x: target.x, y: target.y - 18 }, target];
+        }
+      }
+      const path = roundedPath(points);
+      if (view.edge.getAttribute("d") !== path) view.edge.setAttribute("d", path);
+      view.points = undefined; styleEdge(view, link);
+      for (const gap of view.gaps ?? []) gap.remove(); view.gaps = []; view.gapSignature = undefined;
+    }
+    // Label placements stay still until drop; only path geometry is updated live.
+    if (raiseLabels) for (const view of drawnEdges.values()) { if (view.rect) linkLayer.append(view.rect); if (view.text) linkLayer.append(view.text); }
+  }
+  function removeMissingEdges(routes) {
+    const active = new Set(routes.map(link => `${link.from}/${link.index}`));
+    for (const [key, view] of drawnEdges) if (!active.has(key)) { view.edge.remove(); view.text?.remove(); view.rect?.remove(); for (const gap of view.gaps ?? []) gap.remove(); drawnEdges.delete(key); }
+  }
   function drawResolvedLinks() {
     const layer = linkLayer, geometryChanged = drawnPathsSignature !== pathsSignature;
-    if (geometryChanged) {
-      layer.replaceChildren(); drawnEdges.clear(); pendingPath = null;
-      const defs = svg("defs");
-      for (const [id, className] of [["edge-arrow", ""], ["edge-arrow-selected", "selected-arrow"]]) {
-        const marker = svg("marker", { id, class: className, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
-        marker.append(svg("polygon", { points: "0,0 10,5 0,10" })); defs.append(marker);
-      }
-      layer.append(defs);
-    }
+    if (!layer || !cachedLinks) return;
+    ensureMarkers();
     const routed = cachedLinks;
-    const drawn = [];
+    removeMissingEdges(routed);
     for (const { points, lines, label, ...link } of routed) {
       const key = `${link.from}/${link.index}`;
       let view = drawnEdges.get(key);
       if (!view) {
-        for (const gap of crossingGaps(points, drawn)) layer.append(svg("path", { d: roundedPath(gap), class: "crossing-gap" }));
         const edge = svg("path", { d: roundedPath(points), "marker-end": "url(#edge-arrow)" });
         edge.append(svg("title", {}, link.labelText)); layer.append(edge);
         view = { edge }; drawnEdges.set(key, view);
       }
-      if (geometryChanged) drawn.push(points);
-      const edgeClass = link.from === selected ? "selected-link" : "";
-      if (view.edge.getAttribute("class") !== edgeClass) view.edge.setAttribute("class", edgeClass);
-      const marker = link.from === selected ? "url(#edge-arrow-selected)" : "url(#edge-arrow)";
-      if (view.edge.getAttribute("marker-end") !== marker) view.edge.setAttribute("marker-end", marker);
+      if (view.points !== points) { view.edge.setAttribute("d", roundedPath(points)); view.points = points; }
+      const gaps = link.gaps ?? [];
+      const gapSignature = JSON.stringify(gaps);
+      if (view.gapSignature !== gapSignature) {
+        for (const gap of view.gaps ?? []) gap.remove();
+        view.gaps = gaps.map(gap => svg("path", { d: roundedPath(gap), class: "crossing-gap" }));
+        for (const gap of view.gaps) layer.append(gap);
+        layer.append(view.edge);
+        view.gapSignature = gapSignature;
+      }
+      const edgeClass = styleEdge(view, link);
       if (view.label !== label) {
         view.text?.remove(); view.rect?.remove(); view.rect = null;
         view.edge.children[0].textContent = link.labelText;
@@ -201,7 +293,14 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
       if (view.text.getAttribute("class") !== textClass) view.text.setAttribute("class", textClass);
     }
     // Keep labels above every wire, including when only one label changed.
-    if (geometryChanged) for (const view of drawnEdges.values()) { if (view.rect) layer.append(view.rect); layer.append(view.text); }
+    if (geometryChanged) {
+      for (const link of routed) {
+        const view = drawnEdges.get(`${link.from}/${link.index}`);
+        for (const gap of view.gaps) layer.append(gap);
+        layer.append(view.edge);
+      }
+      for (const view of drawnEdges.values()) { if (view.rect) layer.append(view.rect); layer.append(view.text); }
+    }
     drawnPathsSignature = pathsSignature;
     drawPending(layer);
   }
@@ -268,43 +367,82 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
       size();
     }
     if (!drag) return;
-    const dx = (event.clientX - drag.x) / zoom, dy = (event.clientY - drag.y) / zoom;
-    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-    if (!drag.moved) return;
-    const point = snapPosition({ x: drag.origin.x + dx, y: drag.origin.y + dy });
-    positions[drag.id] = point;
-    drag.button.style.left = `${point.x}px`; drag.button.style.top = `${point.y}px`;
-    positionPorts(); drawLinks(); size();
+    updateDrag(event);
+    if (dragFrame === undefined) dragFrame = requestAnimationFrame(paintDrag);
   });
+  function updateDrag(event) {
+    if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+    drag.dx = (event.clientX - drag.x) / zoom; drag.dy = (event.clientY - drag.y) / zoom;
+    if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) > 3) drag.moved = true;
+  }
+  function paintDrag() {
+    dragFrame = undefined;
+    if (!drag?.moved) return;
+    const transform = `translate(${drag.dx}px, ${drag.dy}px)`;
+    for (const element of [drag.button, ...ports.get(drag.id).outputs]) element.style.transform = transform;
+    if (liveBlocks) drawPreview(incidentRoutes.get(drag.id) ?? [], liveBlocks, false);
+    if (!baseBlocks) return;
+    const blocks = { ...baseBlocks, [drag.id]: { ...baseBlocks[drag.id], x: drag.origin.x + drag.dx, y: drag.origin.y + drag.dy } };
+    const signature = `${baseVersion}/drag/${drag.id}/${drag.dx}/${drag.dy}`;
+    if (requestedPaths !== signature) requestRoutes(blocks, signature, true);
+  }
+  function clearDrag() {
+    if (dragFrame !== undefined) cancelAnimationFrame(dragFrame);
+    dragFrame = undefined;
+    for (const element of [drag.button, ...ports.get(drag.id).outputs]) { element.style.transform = ""; element.style.willChange = ""; }
+    drag = null;
+  }
+  function cancelDrag() {
+    if (!drag) return false;
+    clearDrag(); positionPorts(); drawLinks(true);
+    return true;
+  }
   function release(event) {
     pan = null;
     if (connection) {
-      const targetId = event.type === "pointercancel" ? null : targetAt(event);
+      const targetId = event.type === "pointercancel" || event.type === "lostpointercapture" ? null : targetAt(event);
       if (targetId) completeConnection(targetId); else cancelConnection();
       return;
     }
     if (!drag) return;
+    updateDrag(event);
     const { moved, id, origin, button } = drag;
-    drag = null;
-    if (event.type === "pointercancel") {
-      positions[id] = origin;
-      button.style.left = `${origin.x}px`; button.style.top = `${origin.y}px`;
-      positionPorts(); drawLinks(); size();
-    } else if (moved) onMove(id, positions[id]);
-    else onSelect(id);
+    const point = snapPosition({ x: origin.x + drag.dx, y: origin.y + drag.dy });
+    clearDrag();
+    if (event.type === "pointercancel" || event.type === "lostpointercapture") { positionPorts(); drawLinks(true); }
+    else if (moved && (point.x !== origin.x || point.y !== origin.y)) {
+      positions[id] = point; button.style.left = `${point.x}px`; button.style.top = `${point.y}px`;
+      positionPorts(); onMove(id, point); drawLinks(true);
+    } else onSelect(id);
   }
   viewport.addEventListener("pointerup", release);
   viewport.addEventListener("pointercancel", release);
+  viewport.addEventListener("lostpointercapture", release);
 
   return {
     cancelConnection,
+    cancelDrag,
+    cancelLayout,
+    resetRouting() { routingContext++; baseSignature = undefined; },
     cancelBackground() { labelTask.cancel(); pendingLabels = undefined; },
     isInteracting: () => Boolean(drag || pan || connection),
     showPeers(users) { if (JSON.stringify(users) !== JSON.stringify(peers)) { peers = users; peersDirty = true; } showPeers(); },
+    place(node, nearId) {
+      const bounds = { x: -camera.x / zoom, y: -camera.y / zoom, width: viewport.clientWidth / zoom, height: viewport.clientHeight / zoom };
+      const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+      const blocks = Object.entries(positions).map(([id, point]) => ({ ...point, ...dimensions[id] }));
+      if (nearId && positions[nearId]) {
+        const source = positions[nearId], size = dimensions[nearId], next = nodeDimensions(node);
+        const point = snapPosition({ x: source.x + (size.width - next.width) / 2, y: source.y + size.height + 110 });
+        if (point.x >= bounds.x && point.y >= bounds.y && point.x + next.width <= bounds.x + bounds.width && point.y + next.height <= bounds.y + bounds.height && blocks.every(block => point.x + next.width + 22 <= block.x || point.x >= block.x + block.width + 22 || point.y + next.height + 22 <= block.y || point.y >= block.y + block.height + 22)) return point;
+      }
+      return findPlacement(nodeDimensions(node), center, bounds, blocks);
+    },
     render(story, saved, selectedId, { background = false } = {}) {
+      if (story !== data) cancelLayout();
       if (!background) { labelTask.cancel(); pendingLabels = undefined; }
       deferLinks = background;
-      cancelConnection(); pan = null; drag = null;
+      cancelConnection(); if (drag) clearDrag(); pan = null;
       if (world.dataset.connecting !== "false") world.dataset.connecting = "false";
       data = story; selected = selectedId;
       const edges = links(data), outgoing = new Map(data.nodes.map(node => [node.id, []]));
@@ -336,7 +474,8 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
           });
           button.addEventListener("pointerdown", event => {
             if (connection || event.button !== 0) return;
-            drag = { id: node.id, button, x: event.clientX, y: event.clientY, origin: { ...positions[node.id] }, moved: false };
+            drag = { id: node.id, button, x: event.clientX, y: event.clientY, origin: { ...positions[node.id] }, dx: 0, dy: 0, moved: false };
+            for (const element of [button, ...ports.get(node.id).outputs]) element.style.willChange = "transform";
             viewport.setPointerCapture(event.pointerId);
           });
           world.append(button);
@@ -393,7 +532,6 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
         const button = nodeElements.get(node.id), fallback = nodeDimensions(node);
         dimensions[node.id] = { width: button.offsetWidth || fallback.width, height: button.offsetHeight || fallback.height };
       }
-      if (!plannedLayout) automaticPlan();
       positionPorts(); drawLinks(background); size(); showPeers();
     },
     center(id = selected) {
@@ -406,6 +544,19 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
     zoom(delta) {
       zoomAt(zoom + delta, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
-    layout: () => structuredClone(automaticPlan().positions),
+    layout() {
+      cancelLayout();
+      const shape = layoutShape(), original = JSON.stringify(positions);
+      // Only fields needed by layout/routing cross the worker boundary.
+      const payload = { start: data.start, nodes: data.nodes.map(node => ({ id: node.id })), edges: links(data), dimensions };
+      return new Promise((resolve, reject) => {
+        finishLayout = resolve;
+        layoutWorker.run("layout", payload, result => {
+          finishLayout = undefined;
+          if (shape !== layoutShape() || original !== JSON.stringify(positions)) { resolve(null); return; }
+          resolve(structuredClone(result.positions));
+        }, error => { finishLayout = undefined; reject(error); });
+      });
+    },
   };
 }

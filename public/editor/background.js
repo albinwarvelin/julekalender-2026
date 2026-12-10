@@ -3,9 +3,21 @@
 function scheduleBackground(callback, delay = 0) {
   if (!delay && globalThis.scheduler?.postTask) {
     const controller = new AbortController();
-    void globalThis.scheduler.postTask(callback, { priority: "background", signal: controller.signal })
-      .catch(error => { if (error.name !== "AbortError") setTimeout(() => { throw error; }, 0); });
-    return () => controller.abort();
+    let pending = true;
+    // Background priority must not prevent visible work from ever appearing.
+    // Whichever queue runs first owns the callback; the other is cancelled.
+    const run = () => {
+      if (!pending) return;
+      pending = false; clearTimeout(timer); controller.abort(); callback();
+    };
+    let timer = setTimeout(run, 100);
+    const rejected = error => {
+      if (pending) { clearTimeout(timer); timer = setTimeout(run, 0); }
+      else if (error.name !== "AbortError") setTimeout(() => { throw error; }, 0);
+    };
+    try { void globalThis.scheduler.postTask(run, { priority: "background", signal: controller.signal }).catch(rejected); }
+    catch (error) { rejected(error); }
+    return () => { pending = false; clearTimeout(timer); controller.abort(); };
   }
   const timer = setTimeout(callback, delay);
   return () => clearTimeout(timer);

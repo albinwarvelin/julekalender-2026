@@ -1,5 +1,6 @@
 import { TODO_TEXT, validateStory } from "../js/validation.js";
 import { createGame } from "../js/engine.js";
+import { previewStory } from "../js/preview.js";
 import { isInput, textConditionGroups } from "../js/variables.js";
 import { formatNumber } from "../js/numbers.js";
 import { orderLayers } from "./layout.js";
@@ -189,24 +190,26 @@ export function createEditor(input, positions = {}, { idSuffix = "", history = t
         if (Object.hasOwn(layout, from)) { layout[to] = layout[from]; delete layout[from]; }
       });
     },
-    add(type) {
+    add(type, place) {
       let id;
-      change(story => {
+      change((story, positions) => {
         const next = story.nodes.find(node => node.type === "end")?.id ?? "";
         const node = createNode(story, type, next);
         if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
         id = node.id; story.nodes.push(node);
+        if (place) positions[id] = snapPosition(place(node));
       });
       return id;
     },
-    addStart() {
+    addStart(place) {
       let id;
       change((story, positions) => {
         if (story.nodes.some(node => node.type === "start")) throw new Error("Historien har allerede en startblokk.");
         const node = createNode(story, "start", story.start);
         if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
         const old = positions[story.start];
-        if (old) positions[node.id] = snapPosition({ x: old.x, y: old.y - 220 });
+        if (place) positions[node.id] = snapPosition(place(node));
+        else if (old) positions[node.id] = snapPosition({ x: old.x, y: old.y - 220 });
         story.nodes.unshift(node); story.start = node.id; id = node.id;
       });
       return id;
@@ -228,7 +231,7 @@ export function createEditor(input, positions = {}, { idSuffix = "", history = t
         node.type = type;
       });
     },
-    addAfterChoice(nodeId, index, type = "scene") {
+    addAfterChoice(nodeId, index, type = "scene", place) {
       let id;
       change((story, positions) => {
         const parent = story.nodes.find(node => node.id === nodeId);
@@ -239,12 +242,12 @@ export function createEditor(input, positions = {}, { idSuffix = "", history = t
         const node = createNode(story, type, next);
         if (idSuffix) node.id = uniqueId(story, `${node.id}_${idSuffix}`);
         id = node.id; story.nodes.push(node); choice.next = id;
-        for (const key of Object.keys(positions)) delete positions[key];
-        Object.assign(positions, layoutGraph(story));
+        const parentPosition = positions[nodeId];
+        positions[id] = snapPosition(place ? place(node) : { x: parentPosition?.x ?? 0, y: (parentPosition?.y ?? 0) + 220 });
       });
       return id;
     },
-    duplicate(id) {
+    duplicate(id, place) {
       let copyId;
       change((story, layout) => {
         const original = story.nodes.find(node => node.id === id);
@@ -257,7 +260,8 @@ export function createEditor(input, positions = {}, { idSuffix = "", history = t
         if (isInput(copy) && copy.next === id) copy.next = copyId;
         if (copy.type === "start") copy.type = "input";
         story.nodes.push(copy);
-        if (Object.hasOwn(layout, id)) layout[copyId] = snapPosition({ x: layout[id].x + 35, y: layout[id].y + 130 });
+        if (place) layout[copyId] = snapPosition(place(copy));
+        else if (Object.hasOwn(layout, id)) layout[copyId] = snapPosition({ x: layout[id].x + 35, y: layout[id].y + 130 });
       });
       return copyId;
     },
@@ -380,27 +384,28 @@ export function layoutGraph(story, saved = {}, dimensions = {}) {
   const positions = cleanPositions(saved);
   // Ordinary edits keep the saved layout; only missing positions need arranging.
   if (story.nodes.every(node => Object.hasOwn(positions, node.id))) return positions;
-  if (!Object.keys(positions).length) return arrangeGraph(story, dimensions).positions;
   return buildLayout(story, positions, dimensions).positions;
 }
 
-export function arrangeGraph(story, dimensions = {}) {
+export function arrangeGraph(story, dimensions = {}, edges = links(story), route = routeConnections) {
   let best, bestScore;
   for (const passes of [0, 2, 4]) {
-    const candidate = buildLayout(story, {}, dimensions, passes);
-    const blocks = Object.fromEntries(story.nodes.map(node => [node.id, { ...candidate.positions[node.id], ...(dimensions[node.id] ?? nodeDimensions(node)) }]));
-    const score = routingScore(routeConnections(links(story), blocks, candidate.corridors), blocks);
+    const candidate = buildLayout(story, {}, dimensions, passes, edges);
+    const blocks = Object.fromEntries(story.nodes.map(node => {
+      const { width, height } = dimensions[node.id] ?? nodeDimensions(node);
+      return [node.id, { ...candidate.positions[node.id], width, height }];
+    }));
+    const score = routingScore(route(edges, blocks, candidate.corridors), blocks);
     const difference = bestScore ? score.findIndex((value, i) => Math.abs(value - bestScore[i]) > 0.001) : -1;
     if (!best || (difference >= 0 && score[difference] < bestScore[difference])) { best = candidate; bestScore = score; }
   }
   return best;
 }
 
-function buildLayout(story, positions, dimensions, alignmentPasses = 3) {
+function buildLayout(story, positions, dimensions, alignmentPasses = 3, edges = links(story)) {
   const sizes = Object.fromEntries(story.nodes.map(node => [node.id, dimensions[node.id] ?? nodeDimensions(node)]));
   const depths = new Map(story.nodes.map(node => [node.id, 0]));
   const outgoing = new Map(story.nodes.map(node => [node.id, []]));
-  const edges = links(story);
   for (const link of edges) {
     if (outgoing.has(link.to)) outgoing.get(link.from).push(link.to);
   }
@@ -506,10 +511,6 @@ function buildLayout(story, positions, dimensions, alignmentPasses = 3) {
   return { positions, corridors };
 }
 
-export function startPreview(story, { nodeId = story.start, initialState = story.initialState, seed } = {}) {
-  const preview = structuredClone(story);
-  preview.start = nodeId;
-  if (nodeId !== story.start) preview.nodes = preview.nodes.filter(node => node.type !== "start" || node.id === nodeId);
-  preview.initialState = structuredClone(initialState);
-  return createGame(preview, { seed });
+export function startPreview(story, options = {}) {
+  return createGame(previewStory(story, options), { seed: options.seed });
 }

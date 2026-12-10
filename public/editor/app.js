@@ -6,8 +6,8 @@ import { formatNumber } from "../js/numbers.js";
 import { createCollaboration } from "./collaboration.js";
 import { USERS } from "./shared-model.js";
 import { isInput } from "../js/variables.js";
-import { renderInputForm } from "../js/input-form.js";
-import { renderSeed } from "../js/seed-view.js";
+import { createPlayer } from "../js/player.js";
+import { savePlayerPreview } from "../js/preview.js";
 import { createBackgroundTask } from "./background.js";
 import { conditionExpression } from "../js/conditions.js";
 
@@ -26,7 +26,7 @@ let textInputEvent = false, typingPending = false;
 const pendingTextAreas = new Set(), composingInputs = new Set();
 const validationTask = createBackgroundTask({ canRun: () => !typingPending && !composingInputs.size && !graph.isInteracting() });
 let storageFailed = false;
-let previewGame;
+let previewPlayer;
 let previewStory;
 let nodeError;
 let collaboration = null;
@@ -224,7 +224,7 @@ function updateHistoryButtons() {
   $("variables-undo").disabled = !editor.canUndo(); $("variables-redo").disabled = !editor.canRedo();
 }
 function changed(rebuild = false, typing = false) {
-  validationTask.cancel(); graph.cancelBackground();
+  validationTask.cancel(); graph.cancelBackground(); graph.cancelLayout();
   if (overviewFrame !== undefined) cancelAnimationFrame(overviewFrame);
   overviewFrame = undefined;
   if (sharedUser) collaboration.changed();
@@ -259,7 +259,13 @@ const graph = createGraph({
   viewport: $("graph-viewport"), canvas: $("graph-canvas"), world: $("graph-world"), zoomLabel: $("zoom-label"),
   onSelect: id => select(id),
   canUpdate: () => !typingPending && !composingInputs.size,
-  onMove(id, position) { editor.move(id, position); changed(); },
+  onError(error) { $("notice").textContent = `Grafberegning feilet: ${error.message}`; },
+  onMove(id, position) {
+    graph.cancelLayout();
+    editor.move(id, position);
+    if (sharedUser) collaboration.changed(); else persist();
+    updateHistoryButtons();
+  },
   onConnect(id, index, targetId) {
     attempt(() => {
       editor.connect(id, index, targetId);
@@ -270,7 +276,7 @@ const graph = createGraph({
 initPanels({ workspace: $("workspace"), left: $("resize-left"), right: $("resize-right") });
 
 function duplicateSelected() {
-  selected = editor.duplicate(selected); changed(true); graph.center(selected);
+  selected = editor.duplicate(selected, node => graph.place(node)); changed(true);
 }
 function deleteSelected() {
   const incoming = links(story()).filter(link => link.to === selected && link.from !== selected).length;
@@ -454,7 +460,8 @@ function renderNode() {
     editor.rename(selected, value.trim()); selected = value.trim(); changed();
   }, { commit: true, tip: "ID-er bruker små engelske bokstaver (a–z), tall og understrek (_), og starter med en bokstav. Koblingene oppdateres automatisk når du endrer blokk-ID." });
   if (!["check", "random"].includes(node.type)) {
-    field(form, "Hendelsestekst", node.text, value => editNode(current => { current.text = value; }, "text"), { area: true });
+    field(form, "Hendelsestekst", node.text, value => editNode(current => { current.text = value; }, "text"), { area: true,
+      tip: "Sett inn verdier med @variabel, @stats.id, @flags.id og @score (poeng). Bruk ID-en fra «Variabler». Flagg vises som ja/nei. Skriv @@ for et vanlig @-tegn. En eksisterende variabel med ID score beholder @score." });
     const row = el("div", "", "field-row"); row.dataset.path = form.dataset.path; form.append(row);
     field(row, "Klokkeslett", node.time ?? "", value => editNode(current => {
       if (value) current.time = value; else delete current.time;
@@ -524,15 +531,15 @@ function renderNode() {
       field(box, "Valg-ID", choice.id, value => set("id", value));
       field(box, "Neste blokk", choice.next, value => set("next", value, true), { options: nodeOptions() });
       const createNext = button(box, "Opprett neste hendelse", () => {
-        selected = editor.addAfterChoice(selected, index);
-        changed(true); graph.center(selected);
+        selected = editor.addAfterChoice(selected, index, "scene", node => graph.place(node, selected));
+        changed(true);
         const title = $("node-form").querySelector("input");
         title.focus(); title.select();
       });
-      createNext.title = "Opprett og koble inn en hendelse her. Den tidligere fortsettelsen beholdes etter den nye blokken. Kartet ordnes ovenfra og ned; du kan angre hele handlingen.";
+      createNext.title = "Opprett og koble inn en hendelse her. Den tidligere fortsettelsen og plasseringen til de andre blokkene beholdes. Du kan angre hele handlingen.";
       const randomTarget = data.nodes.find(node => node.id === choice.next)?.type === "random";
       if (!randomTarget) button(box, "Legg inn tilfeldighet", () => {
-        selected = editor.addAfterChoice(selected, index, "random"); changed(true); graph.center(selected);
+        selected = editor.addAfterChoice(selected, index, "random", node => graph.place(node, selected)); changed(true);
       });
       if (randomTarget || choice.showProbability) field(box, "Informasjon om risiko", choice.showProbability ? "probability" : choice.hint ? "hint" : "none", value => editNode(current => {
         const item = current.choices[index];
@@ -610,7 +617,7 @@ function renderSettings() {
   }, "description"), { area: true });
   field(form, "Startblokk", data.start, value => editStory(current => { current.start = value; }, "start"), { options: nodeOptions() });
   field(form, "Poeng ved start", data.initialState.score, value => editStory(current => { current.initialState.score = value; }, "score"), { type: "number", path: "/initialState/score" });
-  if (!data.nodes.some(node => node.type === "start")) button(form, "Legg til startblokk", () => { selected = editor.addStart(); changed(true); renderSettings(); graph.center(selected); });
+  if (!data.nodes.some(node => node.type === "start")) button(form, "Legg til startblokk", () => { selected = editor.addStart(node => graph.place(node)); changed(true); renderSettings(); });
 }
 function openVariables(section = "variables") { parameterSection = section; expandedParameters.clear(); editor.endGroup(); $("variables-error").textContent = ""; renderVariables(true); markFields(); $("variables-dialog").showModal(); }
 function removeParameter(section, id) {
@@ -646,7 +653,7 @@ function renderVariables(reset = false) {
     item.append(content); parent.append(item); return content;
   }
   const variables = section("variables", "Variabler");
-  helpTip(variables, "Hjelp til variabler", "Tekst- og tallverdier som spilleren fyller inn. Bruk @id i tekst etter en start- eller inndatablokk. Skriv @@ for et vanlig @-tegn.");
+  helpTip(variables, "Hjelp til variabler", "Tekst- og tallverdier som spilleren fyller inn. Bruk @id i tekst etter en start- eller inndatablokk. @stats.id viser en stat, @flags.id viser ja/nei og @score viser poeng. Skriv @@ for et vanlig @-tegn. En eksisterende variabel med ID score beholder @score.");
   for (const [id, variable] of Object.entries(data.variables ?? {})) {
     const box = entry(variables, "variables", id, current => [current.variables?.[id]?.label ?? id, `@${id} · ${current.variables?.[id]?.type === "number" ? "Tall" : "Tekst"}`]);
     field(box, "Visningsnavn", variable.label, value => editStory(current => { current.variables[id].label = value; }, `variables/${id}/label`));
@@ -663,6 +670,7 @@ function renderVariables(reset = false) {
     editStory(current => { current.variables ??= {}; current.variables[newVariable] = { label: newVariable, type: variableType }; }, "add-variable", true);
   });
   const stats = section("stats", "Stats og startverdier");
+  helpTip(stats, "Hjelp til stats", "Bruk @stats.id i hendelsestekst, valg og spørsmål for å vise nåværende verdi. Bruk statens ID, ikke visningsnavnet. Tall vises med høyst to desimaler. @score viser poengsummen.");
   for (const [id, stat] of Object.entries(data.stats)) {
     const box = entry(stats, "stats", id, current => [current.stats[id]?.label ?? id, `${id} · Start: ${formatNumber(current.initialState.stats[id] ?? 0)} · ${formatNumber(current.stats[id]?.min ?? 0)}–${formatNumber(current.stats[id]?.max ?? 0)}`]);
     field(box, "Visningsnavn", stat.label, value => editStory(current => { current.stats[id].label = value; }, `stats/${id}/label`));
@@ -681,7 +689,7 @@ function renderVariables(reset = false) {
     editStory(current => { current.stats[newStat] = { label: newStat, min: 0, max: 100 }; current.initialState.stats[newStat] = 0; }, "add-stat", true);
   });
   const flags = section("flags", "Flagg ved start");
-  helpTip(flags, "Hjelp til flagg", "Flagg husker hva spilleren har gjort. De kan brukes i tilgangskrav og betingelsesblokker.");
+  helpTip(flags, "Hjelp til flagg", "Flagg husker hva spilleren har gjort. De kan brukes i tilgangskrav og betingelsesblokker. Bruk @flags.id i tekst for å vise ja eller nei.");
   for (const [id, value] of Object.entries(data.initialState.flags)) {
     const box = entry(flags, "flags", id, current => [id, `Start: ${current.initialState.flags[id] ? "Ja" : "Nei"}`]);
     field(box, id, String(value), next => editStory(current => { current.initialState.flags[id] = next === "true"; }, `flags/${id}`), { options: [["false", "Nei"], ["true", "Ja"]], path: `/initialState/flags/${pointerKey(id)}` });
@@ -707,17 +715,20 @@ function openPlay() {
     $("notice").textContent = `Testspill krever at ${validation.errors.length === 1 ? "feilen er rettet" : `de ${validation.errors.length} feilene er rettet`}. ${describeIssue(story(), validation.errors[0])} Trykk på en feil i listen for å gå til feltet.`;
     return;
   }
-  previewStory = story(); previewGame = null; showPlaySetup(true);
+  previewPlayer?.dispose(); previewPlayer = null;
+  previewStory = structuredClone(story()); showPlaySetup(true);
   const setup = $("play-setup"); setup.replaceChildren(); $("play-screen").replaceChildren(); $("play-error").textContent = "";
   let nodeId = previewStory.start;
   let seed = "";
+  let display = "editor";
+  field(setup, "Visning", display, value => { display = value; }, { options: [["editor", "Rask test i editoren"], ["player", "Som spiller (ny fane)"]] });
   const initialState = structuredClone(previewStory.initialState);
   field(setup, "Seed (valgfritt)", "", value => { seed = value; }, { tip: "La feltet stå tomt for en ny seed, eller skriv et heltall fra 0 til 4294967295 for å gjenskape en runde." });
   helpTip(setup, "Hjelp til testspilling", "Testen bruker en kopi av utkastet. Start ved begynnelsen eller ved en valgt blokk med egne startverdier. Tid og sted arves bare fra blokker du passerer i testen.");
-  field(setup, "Start test ved", nodeId, value => { nodeId = value; }, { options: nodeOptions() });
+  const startField = field(setup, "Start test ved", nodeId, value => { nodeId = value; }, { options: nodeOptions() });
   const selectedButton = button(setup, "Bruk valgt blokk", () => {
     nodeId = selected;
-    setup.querySelector("select").value = selected;
+    startField.value = selected;
   }); selectedButton.disabled = selected === previewStory.start;
   for (const [id, stat] of Object.entries(previewStory.stats)) {
     field(setup, `${stat.label} ved teststart`, initialState.stats[id], value => { initialState.stats[id] = value; }, { type: "number" });
@@ -736,53 +747,31 @@ function openPlay() {
   button(setup, "Start test", () => {
     try {
       if (seed.trim() && !/^\d+$/.test(seed.trim())) throw new Error("Seed må være et heltall mellom 0 og 4294967295.");
-      previewGame = startPreview(previewStory, { nodeId, initialState, seed: seed.trim() ? Number(seed.trim()) : undefined });
-      $("play-error").textContent = ""; renderPlay(); showPlaySetup(false);
+      const options = { nodeId, initialState: structuredClone(initialState), seed: seed.trim() ? Number(seed.trim()) : undefined };
+      // Check the exact snapshot before opening another tab or replacing a test.
+      const initialGame = startPreview(previewStory, options);
+      $("play-error").textContent = "";
+      if (display === "player") {
+        const id = savePlayerPreview(localStorage, previewStory, options);
+        const link = el("a", "Åpne spillvisningen"); link.href = new URL(`../?preview=${encodeURIComponent(id)}`, import.meta.url).href;
+        link.target = "_blank"; link.rel = "noopener";
+        external.replaceChildren(link); link.click();
+      } else {
+        previewPlayer?.dispose();
+        previewPlayer = createPlayer($("play-screen"), { createGame: () => startPreview(previewStory, options), animate: false, idPrefix: "preview-", scroller: $("play-screen").parentElement });
+        previewPlayer.start(initialGame); showPlaySetup(false);
+      }
     } catch (error) { $("play-error").textContent = error.message; }
   }, "primary");
+  const external = el("p"); setup.append(external);
   $("play-dialog").showModal();
 }
 function showPlaySetup(visible) {
   $("play-setup").hidden = !visible;
   $("play-dialog").dataset.setupHidden = String(!visible);
   $("toggle-play-setup").setAttribute("aria-expanded", String(visible));
-  $("toggle-play-setup").textContent = visible ? "Skjul testoppsett" : "Vis testoppsett";
+  $("toggle-play-setup").textContent = visible ? "[ Skjul testoppsett ]" : "[ Vis testoppsett ]";
 }
-function renderPlay() {
-  const view = previewGame.getView(); const screen = $("play-screen"); screen.replaceChildren();
-  const meta = el("p", [view.time, view.location].filter(Boolean).join(" · "), "muted");
-  meta.hidden = !meta.textContent;
-  screen.append(meta, el("h3", view.title), el("p", view.text));
-  if (isInput(view)) {
-    const form = renderInputForm(screen, view, values => {
-      try { previewGame.submit({ nodeId: view.nodeId, revision: view.revision, values }); $("play-error").textContent = ""; renderPlay(); }
-      catch (error) { $("play-error").textContent = error.message; }
-    });
-    (form.querySelector("input") ?? form.querySelector("button"))?.focus({ preventScroll: true });
-  }
-  help(screen, [...view.stats.map(stat => `${stat.label}: ${formatNumber(stat.value)}`), `Poeng: ${formatNumber(view.score)}`].join(" · "));
-  for (const choice of view.choices) {
-    const item = button(screen, `[${view.choices.length === 1 ? "Enter" : choice.number}] ${choice.text}`, () => choosePreview(view, choice));
-    item.disabled = !choice.enabled;
-    if (choice.enabled && view.choices.length === 1) item.focus({ preventScroll: true });
-    if (choice.hint || choice.disabledReason) help(screen, choice.enabled ? choice.hint : choice.disabledReason);
-  }
-  if (view.type === "end") { renderSeed(screen, view.seed); help(screen, "Testen er avsluttet. Bruk Start test for en ny runde."); }
-}
-function choosePreview(view, choice) {
-  try {
-    previewGame.choose({ nodeId: view.nodeId, revision: view.revision, choiceId: choice.id });
-    $("play-error").textContent = ""; renderPlay();
-  } catch (error) { $("play-error").textContent = error.message; }
-}
-$("play-screen").addEventListener("keydown", event => {
-  if (event.key !== "Enter" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !previewGame) return;
-  const view = previewGame.getView();
-  if (view.choices.length !== 1) return;
-  event.preventDefault();
-  if (!event.repeat && view.choices[0].enabled) choosePreview(view, view.choices[0]);
-});
-
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
   const anchor = el("a"); anchor.href = url; anchor.download = name;
@@ -913,16 +902,24 @@ $("shared-activity-trigger").addEventListener("keydown", event => {
 });
 for (const event of ["mouseenter", "focus"]) $("shared-activity-trigger").addEventListener(event, () => { delete $("shared-activity").dataset.dismissed; });
 
-$("add-node").addEventListener("click", () => attempt(() => { selected = $("new-type").value === "start" ? editor.addStart() : editor.add($("new-type").value); changed(true); graph.center(selected); }));
+$("add-node").addEventListener("click", () => attempt(() => { selected = $("new-type").value === "start" ? editor.addStart(node => graph.place(node)) : editor.add($("new-type").value, node => graph.place(node)); changed(true); }));
 $("search").addEventListener("input", () => renderOverview());
 $("undo").addEventListener("click", () => attempt(() => { editor.undo(); changed(true); }));
 $("redo").addEventListener("click", () => attempt(() => { editor.redo(); changed(true); }));
 $("zoom-in").addEventListener("click", () => graph.zoom(0.1));
 $("zoom-out").addEventListener("click", () => graph.zoom(-0.1));
 $("center").addEventListener("click", () => graph.center());
-$("arrange").addEventListener("click", () => {
-  editor.change((data, positions) => { for (const id of Object.keys(positions)) delete positions[id]; Object.assign(positions, graph.layout()); });
-  changed(); graph.center();
+$("arrange").addEventListener("click", async () => {
+  const original = editor.read(), currentEditor = editor;
+  $("arrange").disabled = true; $("arrange").textContent = "Ordner …";
+  try {
+    const layout = await graph.layout();
+    if (!layout || editor !== currentEditor || editor.read() !== original) { $("notice").textContent = "Kartet ble endret under beregningen. Trykk Ordne graf igjen for å bruke de nyeste endringene."; return; }
+    editor.change((data, positions) => { for (const id of Object.keys(positions)) delete positions[id]; Object.assign(positions, layout); });
+    graph.resetRouting();
+    changed(); graph.center();
+  } catch (error) { $("notice").textContent = `Kunne ikke ordne grafen: ${error.message}`; }
+  finally { $("arrange").disabled = false; $("arrange").textContent = "Ordne graf"; }
 });
 $("settings").addEventListener("click", () => attempt(openSettings));
 $("variables").addEventListener("click", () => attempt(() => openVariables()));
@@ -935,6 +932,7 @@ $("close-settings").addEventListener("click", () => $("settings-dialog").close()
 $("settings-dialog").addEventListener("close", () => { if (editor) { editor.endGroup(); renderNode(); } });
 $("play").addEventListener("click", () => attempt(openPlay));
 $("close-play").addEventListener("click", () => $("play-dialog").close());
+$("play-dialog").addEventListener("close", () => { previewPlayer?.dispose(); previewPlayer = null; });
 $("toggle-play-setup").addEventListener("click", () => showPlaySetup($("play-setup").hidden));
 $("export").addEventListener("click", () => attempt(() => {
   const data = story(); download(`${data.id}.json`, exportStory(data));
@@ -985,7 +983,7 @@ window.addEventListener("keydown", event => {
   if (!editor || event.defaultPrevented || event.isComposing || event.altKey) return;
   const key = event.key.toLowerCase();
   if (key === "escape") {
-    if (graph.cancelConnection()) event.preventDefault();
+    if (graph.cancelConnection() || graph.cancelDrag()) event.preventDefault();
     return;
   }
   const modifier = event.ctrlKey || event.metaKey;

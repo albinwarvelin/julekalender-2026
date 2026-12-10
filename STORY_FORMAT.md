@@ -42,6 +42,8 @@ Eksempel på et spørsmål når `variables` inneholder `"name": { "label": "Navn
 
 En senere tekst kan være `Hei @name!`. `@@` viser et vanlig @-tegn, og spillerens svar settes inn som ren tekst, uten HTML eller ny tolking av @-tegn. Tall formateres med høyst to desimaler; beregningsverdien beholdes.
 
+Stats, flagg og poeng kan også nevnes i de samme tekstfeltene: `Du har @stats.energy energi og @score poeng. Hjalp vennen: @flags.helped_friend.` Bruk ID-ene i `stats` og `initialState.flags`, ikke visningsnavnene. Flagg blir `ja` eller `nei`. Henvisningene leser nåværende spilltilstand, inkludert effekter fra overgangen til blokken. Ukjente stats eller flagg gir feltspesifikke feil før testspill og eksport. `@@stats.energy` viser den bokstavelige teksten `@stats.energy`. Ingen omskriving av eksisterende historier er nødvendig; dersom en egendefinert variabel allerede heter `score`, beholder `@score` betydningen som den variabelen og de vanlige kravene til utfylling gjelder.
+
 Variabler må ha verdi ved inngangen til blokken som bruker dem, også i titler, steder, valg, risikohint, sperreforklaringer og spørsmål. Verdier som samles inn i samme blokk er ennå ikke tilgjengelige i blokkens tekst eller spørsmål. Valideringen beregner snittet av verdier garantert av alle nåbare forgjengere og håndterer løkker. Ukjente eller muligens manglende verdier gir feil med felt og manglende vei. Betingelser vurderes konservativt som strukturelt mulige grener.
 
 Spilltilstanden har `variables`. Testoppsettet kan gi `initialState.variables` med riktige datatyper ved teststart midt i historien; dette kartet er valgfritt og tomt i vanlige nye historier. En inndatablokk forhåndsutfylles med tidligere verdi hvis den besøkes igjen.

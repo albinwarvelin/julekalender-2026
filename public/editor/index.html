@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Historie-editor · O-Dag</title>
     <link rel="stylesheet" href="./editor.css">
+    <link rel="stylesheet" href="../css/game.css">
   </head>
   <body>
     <header class="app-header">
@@ -49,8 +50,8 @@
       <div class="parameter-body"><nav id="variables-nav" aria-label="Velg parametergruppe"></nav><div class="parameter-content"><p id="variables-error" role="alert"></p><div id="variables-form"></div></div></div>
     </dialog>
     <dialog id="play-dialog" aria-labelledby="play-title" class="parameter-workspace preview-workspace">
-      <div class="parameter-header"><h2 id="play-title">Testspill utkastet</h2><div class="toolbar"><button id="toggle-play-setup" aria-expanded="true">Skjul testoppsett</button><button id="close-play" class="primary">Tilbake til historien</button></div></div>
-      <div class="preview-body"><aside id="play-setup" aria-label="Testoppsett"></aside><div class="preview-content"><div id="play-screen" aria-live="polite"></div><p id="play-error" role="alert"></p></div></div>
+      <div class="parameter-header"><h2 id="play-title">Testspill utkastet</h2><div class="toolbar"><button id="toggle-play-setup" aria-expanded="true">[ Skjul testoppsett ]</button><button id="close-play">[ Tilbake til historien ]</button></div></div>
+      <div class="preview-body"><aside id="play-setup" aria-label="Testoppsett"></aside><div class="preview-content"><div id="play-screen"></div><p id="play-error" role="alert"></p></div></div>
     </dialog>
     <noscript>Aktiver JavaScript for å bruke historie-editoren.</noscript>
     <script type="module" src="./app.js"></script>

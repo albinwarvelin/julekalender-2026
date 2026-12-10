@@ -76,12 +76,14 @@ Spilleren skal kunne:
 - Svare ja eller nei der dette er relevant.
 - Skrive inn tekstkommandoer.
 - Klikke på svaralternativer, spesielt på mobil.
-- Se én hendelse om gangen; neste valg erstatter innholdet på skjermen.
+- Bla i tidligere hendelser og beslutninger som i en konsoll; bare siste hendelse har aktive kontroller.
 - Se nåværende tidspunkt, stats og poengsum.
 
 Skrivemaskinanimasjoner skal kunne hoppes over slik at det ikke blir frustrerende å spille flere ganger.
 
 Avklart for konsolliterasjonen: Kommandolinjen vises på PC, mens mobil bruker klikkbare tekstvalg. Teksten vises med en rask skrivemaskineffekt som kan hoppes over. Redusert bevegelse gir umiddelbar tekstvisning.
+
+Den felles spillvisningen brukes også i testspill og har lik monospace-typografi, tekstknapper med hakeparenteser og ingen hendelsestitler. Hver hendelse viser totalverdier for stats og poeng på første rad, med faktiske endringer under de tilhørende tallene. Tidligere tekster, svar og verdier blir stående. Spilleren kan rulle fritt; ingen knapp for å hoppe til siste hendelse vises. Testoppsettet kan åpne vanlig spillvisning i en ny fane med en lokal kopi av utkastet og valgte startverdier og seed, uten å publisere historien.
 
 ## Spillmotor og historiestruktur
 

@@ -352,7 +352,7 @@ test("opprett neste hendelse setter inn en blokk og beholder videre kobling, kra
   assert.equal(added.choices[0].next, original.next);
   assert.equal(added.type, "scene");
   assert.ok(positions[id].y > positions.disco_party.y);
-  assert.ok(positions.friend_team.y > positions[id].y);
+  for (const [key, position] of Object.entries(before.positions)) assert.deepEqual(positions[key], position);
   assert.equal(validateStory(story).valid, true);
   editor.undo(); assert.deepEqual(editor.snapshot(), before);
   editor.redo(); assert.equal(editor.snapshot().story.nodes.length, demo.nodes.length + 1);

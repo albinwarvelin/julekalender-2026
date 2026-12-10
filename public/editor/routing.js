@@ -68,8 +68,8 @@ function queue() {
   };
 }
 
-export function createLinkRouter(blocks) {
-  return linkRouter(blocks, PADDING, STUB, []);
+export function createLinkRouter(blocks, reserved = []) {
+  return linkRouter(blocks, PADDING, STUB, reserved.flatMap(points => segments(points).map(segment => ({ ...segment, target: points.at(-1) }))));
 }
 
 function linkRouter(blocks, padding, stub, used) {
@@ -184,6 +184,7 @@ function linkRouter(blocks, padding, stub, used) {
 }
 
 export function roundedPath(points) {
+  points = points.filter((point, index) => !index || !same(point, points[index - 1]));
   const coordinate = value => Math.round(value * 1000) / 1000;
   const xy = point => `${coordinate(point.x)} ${coordinate(point.y)}`;
   let path = `M ${xy(points[0])}`;
@@ -257,7 +258,7 @@ export function placeLinkLabel(points, lines, blocks, occupied, otherRoutes = []
 
 // Shared by automatic placement and rendering: arrival slots are assigned from
 // left to right, and long routes use the corridors reserved by the layout.
-export function routeConnectionPaths(edges, blocks, corridors = {}) {
+export function routeConnectionPaths(edges, blocks, corridors = {}, previous) {
   const valid = edges.filter(edge => Object.hasOwn(blocks, edge.from) && Object.hasOwn(blocks, edge.to)), targets = new Map(), counts = new Map();
   for (const edge of edges) counts.set(edge.from, (counts.get(edge.from) ?? 0) + 1);
   const key = edge => `${edge.from}/${edge.index}`;
@@ -276,10 +277,23 @@ export function routeConnectionPaths(edges, blocks, corridors = {}) {
       targets.set(edge, { x, y: block.y });
     });
   }
-  const route = createLinkRouter(Object.values(blocks)), paths = new Map();
+  const old = new Map((previous?.routes ?? []).map(edge => [key(edge), edge]));
+  const changedBlocks = [...new Set([...Object.keys(blocks), ...Object.keys(previous?.blocks ?? {})])]
+    .filter(id => JSON.stringify(blocks[id]) !== JSON.stringify(previous?.blocks[id]))
+    .flatMap(id => [blocks[id], previous?.blocks[id]].filter(Boolean).map(block => ({ id, block })));
+  const paths = new Map();
+  for (const edge of valid) {
+    const before = old.get(key(edge));
+    if (!before || before.to !== edge.to || !same(before.points[0], source(edge)) || !same(before.points.at(-1), targets.get(edge))) continue;
+    if (corridors[key(edge)] && JSON.stringify(corridors[key(edge)]) !== JSON.stringify(previous.corridors?.[key(edge)])) continue;
+    if (changedBlocks.some(({ id, block }) => id !== edge.from && id !== edge.to && pathHitsBlock(before.points, block))) continue;
+    paths.set(edge, before.points);
+  }
+  const route = createLinkRouter(Object.values(blocks), [...paths.values()]);
   const span = edge => targets.get(edge).y - source(edge).y;
   // Short connections establish the local flow before skip/return links.
   for (const edge of [...valid].sort((a, b) => (span(a) < 0 ? Infinity : span(a)) - (span(b) < 0 ? Infinity : span(b)))) {
+    if (paths.has(edge)) continue;
     const start = source(edge);
     const waypoints = (corridors[key(edge)] ?? []).map(point => {
       const clearColumn = Object.entries(blocks).every(([id, block]) => id === edge.from || start.x <= block.x - PADDING || start.x >= block.x + block.width + PADDING || point.y <= block.y - PADDING || start.y >= block.y + block.height + PADDING);
@@ -290,29 +304,39 @@ export function routeConnectionPaths(edges, blocks, corridors = {}) {
   return valid.map(edge => ({ ...edge, points: paths.get(edge) }));
 }
 
-export function labelConnections(routes, blocks, measure, previous = []) {
-  const steps = labelConnectionSteps(routes, blocks, measure, previous);
+export function pathHitsBlock(points, block, padding = PADDING) {
+  const rect = { x: block.x - padding, y: block.y - padding, width: block.width + padding * 2, height: block.height + padding * 2 };
+  return segments(points).some(segment => rectangleOverlap(wireRectangle(segment), rect) > 0);
+}
+
+export function labelConnections(routes, blocks, measure, previous = [], previousBlocks = blocks) {
+  const steps = labelConnectionSteps(routes, blocks, measure, previous, previousBlocks);
   let result;
   do { result = steps.next(); } while (!result.done);
   return result.value;
 }
 
-export function* labelConnectionSteps(routes, blocks, measure, previous = []) {
-  // Geometry changes invalidate all placements. For text edits, reserve the
-  // unchanged labels first so editing one choice never shuffles the whole map.
+export function* labelConnectionSteps(routes, blocks, measure, previous = [], previousBlocks = blocks) {
+  // Keep valid placements, including across an incremental geometry update.
   const old = new Map(previous.map(edge => [`${edge.from}/${edge.index}`, edge]));
+  const rectangles = Object.values(blocks);
+  const padded = rectangles.map(block => ({ x: block.x - 16, y: block.y - 16, width: block.width + 32, height: block.height + 32 }));
+  const changedObstacles = Object.entries(blocks).filter(([id, block]) => JSON.stringify(block) !== JSON.stringify(previousBlocks?.[id])).map(([, block]) => ({ x: block.x - 16, y: block.y - 16, width: block.width + 32, height: block.height + 32 }));
+  const changedWires = routes.filter(edge => old.get(`${edge.from}/${edge.index}`)?.points !== edge.points).flatMap(edge => segments(edge.points).map(wireRectangle));
   const retained = new Map(routes.flatMap(edge => {
     const before = old.get(`${edge.from}/${edge.index}`);
-    return before?.points === edge.points && before.labelText === edge.label && before.port === edge.port ? [[edge, before]] : [];
+    return before?.points === edge.points && before.labelText === edge.label && before.port === edge.port && ![...changedObstacles, ...changedWires].some(rect => rectangleOverlap(before.label, rect)) ? [[edge, before]] : [];
   }));
-  const occupied = [...retained.values()].map(edge => edge.label), rectangles = Object.values(blocks);
-  const padded = rectangles.map(block => ({ x: block.x - 16, y: block.y - 16, width: block.width + 32, height: block.height + 32 }));
+  const occupied = [...retained.values()].map(edge => edge.label);
   const wires = new Map(routes.map(edge => [edge, segments(edge.points)]));
   const boxes = new Map(routes.map(edge => [edge, wires.get(edge).map(wireRectangle)]));
   const result = [];
   for (const edge of routes) {
     yield;
-    if (retained.has(edge)) { result.push(retained.get(edge)); continue; }
+    if (retained.has(edge)) {
+      const before = retained.get(edge);
+      result.push(before.gaps === edge.gaps ? before : { ...before, gaps: edge.gaps }); continue;
+    }
     const lines = wrapLabel(edge.label);
     const label = placeLinkLabel(edge.points, lines, rectangles, occupied, [], measure,
       { own: wires.get(edge), wires: routes.flatMap(other => other === edge ? [] : boxes.get(other)), blocks: padded });

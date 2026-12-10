@@ -46,3 +46,36 @@ test("nettleserens oppgavekø brukes med bakgrunnsprioritet og avbruddssignal", 
   assert.equal(calls[0].options.priority, "background"); assert.equal(calls[0].options.signal.aborted, true);
   calls[0].fn(); calls[1].fn(); assert.deepEqual(completed, ["ny"]);
 });
+
+function stalledScheduler(t, postTask) {
+  const saved = Object.fromEntries(["scheduler", "setTimeout", "clearTimeout"].map(name => [name, globalThis[name]]));
+  const timers = new Map(); let id = 0;
+  globalThis.scheduler = { postTask };
+  globalThis.setTimeout = (fn, delay) => { timers.set(++id, { fn, delay }); return id; };
+  globalThis.clearTimeout = key => timers.delete(key);
+  t.after(() => { for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete globalThis[name]; else globalThis[name] = value; } });
+  return { timers, run() { const [key, timer] = timers.entries().next().value; timers.delete(key); timer.fn(); } };
+}
+
+test("en bakgrunnskø som aldri kjører slipper til reservekøen uten dobbeltkjøring", t => {
+  const calls = [], completed = [];
+  const f = stalledScheduler(t, (fn, options) => { calls.push({ fn, options }); return new Promise(() => {}); });
+  const task = createBackgroundTask();
+  task.start((function* () { return "ferdig"; })(), value => completed.push(value));
+  assert.equal([...f.timers.values()][0].delay, 100);
+  f.run(); assert.deepEqual(completed, ["ferdig"]);
+  assert.equal(calls[0].options.signal.aborted, true);
+  calls[0].fn(); assert.deepEqual(completed, ["ferdig"]);
+  task.start((function* () { return "avbrutt"; })(), value => completed.push(value));
+  const late = [...f.timers.values()][0].fn; task.cancel(); late(); calls[1].fn();
+  assert.equal(f.timers.size, 0); assert.deepEqual(completed, ["ferdig"]);
+});
+
+for (const mode of ["throw", "reject"]) test(`avvist bakgrunnsplanlegging bruker timer (${mode})`, async t => {
+  const f = stalledScheduler(t, () => { if (mode === "throw") throw new Error("Blokkert"); return Promise.reject(new Error("Blokkert")); });
+  const task = createBackgroundTask(), completed = [];
+  task.start((function* () { return "ferdig"; })(), value => completed.push(value));
+  await Promise.resolve();
+  assert.equal([...f.timers.values()][0].delay, 0);
+  f.run(); assert.deepEqual(completed, ["ferdig"]); assert.equal(f.timers.size, 0);
+});

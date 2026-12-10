@@ -3,13 +3,24 @@ import { conditionVariables } from "./conditions.js";
 export { normalizeText, textConditionGroups } from "./conditions.js";
 
 export const isInput = node => node.type === "start" || node.type === "input";
-const references = () => /@@|@([a-z][a-z0-9_]*)/g;
-export function variableReferences(text) {
-  return [...String(text ?? "").matchAll(references())].filter(match => match[1]).map(match => match[1]);
+const references = () => /@@|@(stats|flags)\.([a-z0-9_]*)|@([a-z][a-z0-9_]*)/g;
+function textReferences(text) {
+  return [...String(text ?? "").matchAll(references())].filter(match => match[1] || match[3])
+    .map(match => ({ collection: match[1] ?? "variables", id: match[2] ?? match[3], token: match[0] }));
 }
-export function interpolate(text, values) {
-  return String(text ?? "").replace(references(), (match, id) => {
-    if (!id) return "@";
+export function variableReferences(text) {
+  return textReferences(text).filter(ref => ref.collection === "variables").map(ref => ref.id);
+}
+export function interpolate(text, values, state = {}) {
+  return String(text ?? "").replace(references(), (match, collection, qualifiedId, variableId) => {
+    if (!collection && !variableId) return "@";
+    const id = qualifiedId ?? variableId;
+    if (collection) {
+      if (!Object.hasOwn(state[collection] ?? {}, id)) throw new Error(`${collection === "stats" ? "Statshenvisningen" : "Flagghenvisningen"} ${match} mangler en verdi.`);
+      return collection === "flags" ? (state.flags[id] ? "ja" : "nei") : formatNumber(state.stats[id]);
+    }
+    // Preserve existing stories that already use a custom variable named score.
+    if (id === "score" && !Object.hasOwn(values, id) && Object.hasOwn(state, "score")) return formatNumber(state.score);
     if (!Object.hasOwn(values, id)) throw new Error(`Variabelen @${id} mangler en verdi.`);
     return typeof values[id] === "number" ? formatNumber(values[id]) : values[id];
   });
@@ -75,7 +86,22 @@ export function* validateVariableSteps(story, { nodes, outgoing, reachable, reve
       texts.push([`choices/${index}/text`, choice.text], [`choices/${index}/hint`, choice.hint], [`choices/${index}/unavailable/reason`, choice.unavailable?.reason]);
     }
     for (const [index, field] of (node.fields ?? []).entries()) texts.push([`fields/${index}/prompt`, field.prompt]);
-    const references = texts.flatMap(([field, text]) => [...new Set(variableReferences(text))].map(name => [field, name]));
+    const references = [];
+    for (const [field, text] of texts) {
+      const seen = new Set();
+      for (const { collection, id, token } of textReferences(text)) {
+        const key = `${collection}/${id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (collection === "variables") {
+          if (id !== "score" || Object.hasOwn(definitions, id)) references.push([field, id]);
+        } else if (!Object.hasOwn(collection === "stats" ? story.stats : story.initialState.flags, id)) {
+          issue(collection === "stats" ? "unknown-stat" : "unknown-flag", `${path}/${field}`, id
+            ? `Ukjent ${collection === "stats" ? "stat" : "flagg"} ${token}. Bruk ID-en fra «Variabler», eller opprett feltet der.`
+            : `Henvisningen ${token} mangler en ID. Skriv @${collection}.id med ID-en fra «Variabler».`);
+        }
+      }
+    }
     for (const [index, choice] of (node.choices ?? []).entries()) if (choice.availableIf) {
       for (const name of conditionVariables(choice.availableIf, story)) references.push([`choices/${index}/availableIf/${Object.hasOwn(choice.availableIf, "expression") ? "expression" : "variable"}`, name]);
     }

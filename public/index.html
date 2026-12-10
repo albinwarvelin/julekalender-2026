@@ -7,40 +7,8 @@
     <title>O-Dag Simulator</title>
     <link rel="stylesheet" href="./css/game.css">
   </head>
-  <body>
-    <main id="terminal">
-      <header class="game-header">
-        <h1>O-DAG SIMULATOR<span aria-hidden="true" class="header-cursor">_</span></h1>
-        <button id="restart" class="text-button" type="button" hidden>[ Start på nytt ]</button>
-      </header>
-      <section class="status" aria-label="Nåværende spilltilstand">
-        <span id="clock">Klokken —</span>
-        <dl id="stats"></dl>
-        <span id="score">Poeng: 0</span>
-      </section>
-      <div class="terminal-screen">
-      <div id="transcript" role="region" aria-label="Nåværende hendelse" aria-live="polite" aria-atomic="true"></div>
-      <div class="typing-controls">
-        <button id="skip-typing" class="text-button" type="button" hidden>[ Vis hele teksten ]</button>
-      </div>
-      <section id="interaction" aria-label="Dine valg">
-        <h2>Hva gjør du?</h2>
-        <ol id="choices"></ol>
-        <form id="command-form" autocomplete="off" class="desktop-command">
-          <label for="command" class="sr-only">Skriv nummeret på et valg og trykk Enter</label>
-          <div class="command-line">
-            <span aria-hidden="true">&gt;</span>
-            <input id="command" name="command" type="text" inputmode="numeric" spellcheck="false" placeholder="Skriv et nummer …" aria-describedby="input-error">
-            <button class="text-button" type="submit">[ Enter ]</button>
-          </div>
-        </form>
-      </section>
-      <p id="input-error" role="alert"></p>
-      <p id="loading" role="status">Laster historien …</p>
-      <noscript>Aktiver JavaScript for å spille O-Dag Simulator.</noscript>
-      </div>
-      <footer>O-dag / testhistorie</footer>
-    </main>
+  <body class="game-page">
+    <main id="terminal"><p>Laster historien …</p><noscript>Aktiver JavaScript for å spille O-Dag Simulator.</noscript></main>
     <script type="module" src="./js/main.js"></script>
   </body>
 </html>
