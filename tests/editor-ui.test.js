@@ -224,6 +224,31 @@ test("feil i tekstmåling beholder pilene og gir synlig feilmelding", async t =>
   assert.match(ui.get("notice").textContent, /Kunne ikke plassere piltekstene: Tekstmåling feilet/);
 });
 
+test("grafberegningsfeil kan trykkes på for å velge og sentrere blokken med den sperrede linjen", async t => {
+  const { story } = largeGraph(3);
+  const positions = { node_0: { x: 0, y: 0 }, node_1: { x: 0, y: 80 }, node_2: { x: 0, y: 440 } };
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story, positions }) });
+  assert.match(ui.get("notice").textContent, /Grafberegning feilet: Linjen fra «Hendelse 0» til «Slutt 2»/);
+  const link = ui.get("notice").querySelector("button"); assert.ok(link);
+  await ui.chooseNode("node_2"); await ui.get("center").click();
+  const before = ui.get("graph-world").style.transform;
+  await link.click();
+  assert.equal(ui.findField(ui.get("node-form"), "Blokk-ID").value, "node_0");
+  assert.notEqual(ui.get("graph-world").style.transform, before);
+  const source = ui.get("graph-world").children.find(node => node.dataset.nodeId === "node_0" && node.hasClass("graph-node"));
+  assert.equal(source.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(JSON.parse(ui.storage.get(DRAFT_KEY)).positions, positions);
+  await ui.input(ui.get("node-form"), "Tittel", "Ny tittel");
+  assert.equal(ui.get("notice").querySelector("button"), undefined, "En annen melding beholder ingen gammel hoppknapp");
+});
+
+test("grafberegningsfeil uten kjent blokk gir ingen villedende hoppknapp", async t => {
+  const workers = manualWorkers(), ui = await load(t, { workerClass: workers.WorkerClass });
+  workers.requests[0].worker.onerror({ message: "Kunne ikke laste linjeruteren" });
+  assert.match(ui.get("notice").textContent, /Grafberegning feilet: Kunne ikke laste linjeruteren/);
+  assert.equal(ui.get("notice").querySelector("button"), undefined);
+});
+
 test("kartet viser tittel og ID i én rad, tekstutdrag og hele tekstene på alle piler", async t => {
   const data = copyDemo();
   data.nodes[0].choices[0].text = "Dette er hele valgteksten som skal vises uten at noe kuttes bort fra pilen";
@@ -654,7 +679,7 @@ test("opprett variabel, bytt til inndata, skriv spørsmål og testspill med obli
   await ui.input(ui.get("node-form"), "Spørsmål", "Hva heter du?");
   assert.equal(ui.data().nodes[0].next, "ending");
   await ui.get("play").click(); await ui.findButton(ui.get("play-setup"), "Start test").click();
-  const screen = ui.get("play-screen"), form = screen.all().find(item => item.className === "story-input");
+  const screen = ui.get("play-screen"), form = ui.get("preview-command-form");
   assert.match(screen.textContent, /historieteksten[\s\S]*Hva heter du/);
   await form.fire("submit", { preventDefault() {} }); assert.match(ui.get("preview-input-error").textContent, /Svar på/);
   form.querySelector("input").value = "Isak";

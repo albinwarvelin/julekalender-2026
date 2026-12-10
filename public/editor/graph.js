@@ -198,7 +198,11 @@ export function createGraph({ viewport, world, zoomLabel, onSelect, onMove, onCo
       pathsSignature = signature; labelSignature = undefined;
       // Geometry is useful immediately, even while labels wait for a time slice.
       removeMissingEdges(cachedPaths); drawPreview(cachedPaths, blocks);
-      if (result.routes.some(edge => edge.invalid)) onError(new Error("Noen linjer mangler fri vei. Flytt blokker som overlapper eller sperrer et koblingspunkt; stiplede linjer viser berørte forbindelser."));
+      const failed = result.routes.find(edge => edge.invalid);
+      if (failed) {
+        const name = id => data.nodes.find(node => node.id === id)?.title || id;
+        onError(new Error(`Linjen fra «${name(failed.from)}» til «${name(failed.to)}» mangler fri vei. Flytt blokker som overlapper eller sperrer koblingspunktet.`), { nodeId: failed.from });
+      }
       drawLinks(background || typeof Worker === "function");
     }, error => { if (signature === requestedPaths) requestedPaths = undefined; onError(error); });
   }

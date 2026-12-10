@@ -1,21 +1,29 @@
-// Shared by the game and editor preview; the engine checks all values again.
-export function renderInputForm(parent, view, submit) {
-  const form = document.createElement("form"); form.className = "story-input";
-  const inputs = new Map();
-  for (const field of view.fields) {
-    const label = document.createElement("label"), prompt = document.createElement("span"), input = document.createElement("input");
-    prompt.textContent = field.prompt; input.type = "text"; input.required = true;
-    input.value = String(field.value); input.name = field.variable;
-    input.setAttribute("aria-label", field.prompt);
-    if (field.type === "number") input.inputMode = "decimal";
-    label.append(prompt, input); form.append(label); inputs.set(field.variable, input);
+// One native input shared by text answers and desktop choice numbers.
+// Only the cursor is decorative; selection, IME and editing remain native.
+export function createConsoleInput(parent, { id = "", errorId = "" } = {}) {
+  const line = document.createElement("div"); line.className = "command-line";
+  const prompt = document.createElement("span"); prompt.className = "console-prompt"; prompt.textContent = ">"; prompt.setAttribute("aria-hidden", "true");
+  const surface = document.createElement("span"); surface.className = "command-field";
+  const input = document.createElement("input"); input.id = id; input.type = "text"; input.autocomplete = "off"; input.spellcheck = false;
+  input.setAttribute("aria-describedby", errorId);
+  const measure = document.createElement("span"); measure.className = "cursor-measure"; measure.setAttribute("aria-hidden", "true");
+  const cursor = document.createElement("span"); cursor.className = "block-cursor"; cursor.setAttribute("aria-hidden", "true");
+  surface.append(input, measure, cursor); line.append(prompt, surface); parent.append(line);
+  let composing = false;
+  function update() {
+    const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? start;
+    measure.textContent = input.value.slice(0, start);
+    const left = (measure.offsetWidth || 0) - (input.scrollLeft || 0);
+    cursor.style.left = `${left}px`;
+    cursor.hidden = composing || start !== end || left < 0 || (input.clientWidth > 0 && left >= input.clientWidth);
+    surface.dataset.focused = String(document.activeElement === input && !input.disabled);
+    surface.dataset.composing = String(composing);
   }
-  const button = document.createElement("button"); button.type = "submit"; button.textContent = "Fortsett";
-  form.append(button);
-  form.addEventListener("submit", event => {
-    event.preventDefault(); submit(Object.fromEntries([...inputs].map(([id, input]) => [id, input.value])));
-  });
-  form.addEventListener("keydown", event => { if (event.key === "Enter" && event.repeat) event.preventDefault(); });
-  parent.append(form);
-  return form;
+  for (const name of ["input", "keyup", "pointerup", "select", "scroll", "focus", "blur"]) input.addEventListener(name, update);
+  input.addEventListener("compositionstart", () => { composing = true; update(); });
+  input.addEventListener("compositionend", () => { composing = false; update(); });
+  const selectionChanged = () => { if (document.activeElement === input) update(); };
+  document.addEventListener?.("selectionchange", selectionChanged);
+  return { input, update, isComposing: () => composing,
+    dispose() { document.removeEventListener?.("selectionchange", selectionChanged); } };
 }

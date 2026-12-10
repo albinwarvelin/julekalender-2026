@@ -16,6 +16,7 @@ class Element {
     this.text = "";
     this.attributes = {};
     this.style = {};
+    this.dataset = {};
   }
   set textContent(value) { this.text = String(value); this.children = []; }
   get textContent() { return this.text + this.children.map(child => child.textContent).join(" "); }
@@ -46,7 +47,8 @@ async function load(t, { story = demo, status = 200, animate = false, desktop = 
   globalThis.matchMedia = query => query.includes("prefers-reduced-motion") ? motion : { matches: desktop };
   const timers = new Map();
   let timerId = 0;
-  globalThis.setTimeout = callback => { timers.set(++timerId, callback); return timerId; };
+  const delays = [];
+  globalThis.setTimeout = (callback, delay) => { delays.push(delay); timers.set(++timerId, callback); return timerId; };
   globalThis.clearTimeout = id => timers.delete(id);
   globalThis.document = {
     scrollingElement: { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 },
@@ -78,7 +80,7 @@ async function load(t, { story = demo, status = 200, animate = false, desktop = 
   return {
     get,
     motion,
-    timers,
+    timers, delays,
     fetches, scroller: document.scrollingElement,
     tick() { const [id, callback] = timers.entries().next().value; timers.delete(id); callback(); },
     click(number) { get("choices").children[number - 1].children[0].fire("click"); },
@@ -128,22 +130,25 @@ test("terminalen laster første scene, stats og klikkbare valg", async t => {
 
 for (const desktop of [true, false]) test(`inndata på ${desktop ? "PC" : "mobil"} krever svar og viser spørsmål etter historieteksten`, async t => {
   const ui = await load(t, { story: inputStory(), desktop });
-  assert.equal(ui.get("command-form").hidden, true);
+  assert.equal(ui.get("command-form").hidden, false);
   assert.match(ui.get("transcript").textContent, /Her begynner historien/);
-  const form = ui.get("choices").children[0].children[0];
-  assert.match(form.textContent, /Hva heter du/);
-  const first = form.children[0].children[1], second = form.children[1].children[1];
-  assert.equal(document.activeElement, first);
-  first.value = "   "; second.value = "20"; form.fire("submit", { preventDefault() {} });
+  const input = ui.get("command");
+  assert.equal(input.attributes["aria-label"], "Hva heter du?");
+  assert.equal(document.activeElement, input);
+  ui.submit("   ");
   assert.match(ui.get("input-error").textContent, /Svar på/);
   assert.equal(ui.get("interaction").hidden, false);
-  first.value = "<script>Albin</script>"; second.value = "25,123";
-  form.fire("submit", { preventDefault() {} });
+  ui.submit("<script>Albin</script>");
+  assert.equal(input.attributes["aria-label"], "Hvor gammel er du?");
+  assert.equal(ui.get("transcript").children.length, 1, "Første svar gjør ingen overgang");
+  ui.submit("ikke tall"); assert.match(ui.get("input-error").textContent, /gyldig tall/);
+  assert.equal(input.attributes["aria-label"], "Hvor gammel er du?");
+  ui.submit("25,123");
   assert.equal(ui.get("interaction").hidden, true);
   assert.match(ui.get("transcript").textContent, /Hei <script>Albin<\/script>, du er 25,12 år/);
   assert.equal(ui.get("input-error").textContent, "");
-  form.fire("submit", { preventDefault() {} });
-  assert.match(ui.get("input-error").textContent, /tidligere visning/);
+  const log = ui.get("transcript").textContent;
+  ui.submit("igjen"); assert.equal(ui.get("transcript").textContent, log);
 });
 
 test("tastatur spiller hjelperuten til slutt og omstart rydder historikk og stats", async t => {
@@ -152,7 +157,7 @@ test("tastatur spiller hjelperuten til slutt og omstart rydder historikk og stat
   assert.match(ui.get("transcript").textContent, /Du har kommet deg gjennom/);
   assert.equal(ui.get("interaction").hidden, true);
   assert.equal(ui.get("score").textContent, "Poeng: 45");
-  assert.equal(ui.get("clock").textContent, "Klokken 12:00");
+  assert.equal(ui.get("clock").textContent, "");
   assert.equal(ui.get("command").value, "");
   assert.equal(document.activeElement, ui.get("restart"));
   const count = ui.get("transcript").children.length;
@@ -177,32 +182,39 @@ test("nytt valg bevarer scenen og svaret i loggen og PC beholder fokus i kommand
   assert.equal(document.activeElement, ui.get("command"));
 });
 
-test("rask skrivemaskineffekt kan hoppes over uten å ta et valg", async t => {
+test("roligere skrivemaskineffekt viser bare tekst frem til valg og kommandolinje er klare", async t => {
   const ui = await load(t, { animate: true });
   const scene = ui.get("transcript").children[0];
-  const [source, output] = scene.children.find(item => item.className === "scene-copy").children;
-  assert.equal(source.textContent, demo.nodes[0].text);
-  assert.equal(output.attributes["aria-hidden"], "true");
-  assert.equal(output.textContent.length, 4);
+  const output = scene.children.find(item => item.className === "scene-text");
+  assert.equal(output.textContent.length, 2);
+  assert.equal(scene.attributes["aria-busy"], "true");
+  assert.equal(ui.get("interaction").hidden, true);
+  assert.equal(ui.get("choices").children.length, 0);
+  ui.submit("1"); assert.equal(ui.get("transcript").children.length, 1);
   ui.tick();
-  assert.equal(output.textContent.length, 8);
+  assert.equal(output.textContent.length, 4);
+  assert.ok(ui.delays.every(delay => delay === 20));
   ui.get("skip-typing").fire("click");
-  assert.equal(output.textContent, source.textContent);
+  assert.equal(output.textContent, demo.nodes[0].text);
+  assert.equal(scene.attributes["aria-busy"], "false");
+  assert.equal(ui.get("interaction").hidden, false);
+  assert.equal(ui.get("choices").children.length, 2);
   assert.equal(ui.get("skip-typing").hidden, true);
   assert.equal(ui.timers.size, 0);
   assert.equal(ui.get("score").textContent, "Poeng: 0");
 });
 
-test("valg og omstart avbryter gammel animasjon, og redusert bevegelse viser hele teksten", async t => {
+test("omstart avbryter gammel animasjon, og redusert bevegelse viser hele teksten", async t => {
   const ui = await load(t, { animate: true, desktop: false });
   assert.equal(document.activeElement, undefined);
-  ui.click(1);
   assert.equal(ui.timers.size, 1);
+  const late = [...ui.timers.values()][0];
   ui.get("restart").fire("click");
   assert.equal(ui.timers.size, 1);
+  late(); assert.equal(ui.timers.size, 1);
   ui.motion.change({ matches: true });
   assert.equal(ui.timers.size, 0);
-  const output = ui.get("transcript").children[0].children.find(item => item.className === "scene-copy").children[1];
+  const output = ui.get("transcript").children[0].children.find(item => item.className === "scene-text");
   assert.equal(output.textContent, demo.nodes[0].text);
   assert.equal(ui.get("skip-typing").hidden, true);
 });
@@ -211,7 +223,7 @@ test("animasjonen fullføres automatisk og mobil får fokus på et valg etter ho
   const ui = await load(t, { animate: true, desktop: false });
   while (ui.timers.size) ui.tick();
   assert.equal(ui.get("skip-typing").hidden, true);
-  assert.equal(ui.get("transcript").children[0].children.find(item => item.className === "scene-copy").children[1].textContent, demo.nodes[0].text);
+  assert.equal(ui.get("transcript").children[0].children.find(item => item.className === "scene-text").textContent, demo.nodes[0].text);
   ui.click(1);
   ui.get("skip-typing").fire("click");
   assert.equal(document.activeElement, ui.get("choices").children[0].children[0]);
@@ -300,7 +312,8 @@ test("ett synlig valg bruker Enter uten nummer og går videre med tom kommandoli
   ui.submit("1");
   assert.match(ui.get("choices").textContent, /\[Enter\] Gjør deg klar til neste fest/);
   assert.doesNotMatch(ui.get("choices").textContent, /\[1\]/);
-  assert.match(ui.get("command").placeholder, /Trykk Enter/);
+  assert.equal(ui.get("command").placeholder, "");
+  assert.match(ui.get("command").attributes["aria-label"], /Trykk Enter/);
   ui.submit("");
   assert.match(ui.get("transcript").textContent, /Gruppa setter kursen/);
   assert.match(ui.get("choices").textContent, /\[1\]/);
@@ -325,8 +338,8 @@ test("skjult tid og avrundede tall vises riktig i spillet", async t => {
   assert.doesNotMatch(ui.get("stats").textContent, /000000/);
   assert.equal(ui.get("score").textContent, "Poeng: 3,15");
   ui.submit("1");
-  assert.equal(ui.get("clock").hidden, false);
-  assert.equal(ui.get("clock").textContent, "Klokken 10:00");
+  assert.equal(ui.get("clock").hidden, true);
+  assert.equal(ui.get("clock").textContent, "");
 });
 
 test("faktiske statsendringer samler automatiske overganger og viser totalen etter maksgrensen", async t => {
@@ -363,7 +376,7 @@ test("nye animasjonstegn følger bunnen, men flytter ikke en spiller som har bla
   Object.defineProperty(ui.scroller, "scrollHeight", { get: () => height });
   Object.defineProperty(ui.scroller, "scrollTop", { get: () => top, set(value) { top = Math.min(value, height - ui.scroller.clientHeight); } });
   // The browser updates layout when the new text is written.
-  const output = ui.get("transcript").children[0].children.find(item => item.className === "scene-copy").children[1];
+  const output = ui.get("transcript").children[0].children.find(item => item.className === "scene-text");
   let text = output.textContent;
   Object.defineProperty(output, "textContent", { get: () => text, set(value) { text = value; height += 20; } });
   ui.tick(); assert.equal(ui.scroller.scrollTop, 620);
@@ -377,6 +390,69 @@ test("mobil skjuler nummerkommandoen mens historiens skrivefelt fortsatt er tilg
   assert.equal(ui.get("command-form").hidden, true);
   ui.submit("1"); assert.equal(ui.get("transcript").children.length, 1);
   ui.click(1); assert.equal(ui.get("transcript").children.length, 2);
+});
+
+test("spørsmål venter til teksten er ferdig og bruker bare ett aktivt felt med én markør", async t => {
+  const ui = await load(t, { story: inputStory(), animate: true });
+  assert.doesNotMatch(ui.get("transcript").textContent, /Hva heter du/);
+  assert.equal(ui.get("command").disabled, true);
+  let prevented = false;
+  ui.get("terminal").fire("keydown", { key: "Enter", preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(ui.get("transcript").children.length, 1);
+  assert.match(ui.get("transcript").textContent, /Her begynner historien[\s\S]*Hva heter du/);
+  const all = node => node.children.flatMap(child => [child, ...all(child)]);
+  assert.equal(all(ui.get("terminal")).filter(node => node.tagName === "input").length, 1);
+  assert.equal(all(ui.get("terminal")).filter(node => node.className === "console-prompt").length, 1);
+  assert.equal(all(ui.get("terminal")).filter(node => node.className === "block-cursor").length, 1);
+  ui.submit("Albin");
+  assert.match(ui.get("transcript").textContent, /Hva heter du\?[\s\S]*> Albin[\s\S]*Hvor gammel/);
+  assert.equal(ui.get("choices").children.length, 0);
+  ui.submit("25");
+  assert.equal(ui.get("interaction").hidden, true);
+  assert.equal(ui.get("command").disabled, true);
+  ui.get("skip-typing").fire("click");
+  assert.equal(ui.get("transcript").children.length, 2);
+});
+
+test("blokkmarkøren følger innsettingspunkt og vannrett rulling, og IME kan ikke sende et uferdig svar", async t => {
+  const ui = await load(t, { story: inputStory() });
+  const input = ui.get("command"), surface = ui.get("command-form").children[0].children[1];
+  const [, measure, cursor] = surface.children;
+  Object.defineProperty(measure, "offsetWidth", { get: () => measure.textContent.length * 8 });
+  input.value = "Albin"; input.selectionStart = 2; input.selectionEnd = 2;
+  input.fire("select");
+  assert.equal(measure.textContent, "Al"); assert.equal(cursor.style.left, "16px");
+  assert.equal(surface.dataset.focused, "true"); assert.equal(cursor.hidden, false);
+  input.scrollLeft = 8; input.fire("scroll"); assert.equal(cursor.style.left, "8px");
+  input.selectionEnd = 4; input.fire("select"); assert.equal(cursor.hidden, true);
+  input.selectionStart = input.selectionEnd = 5; input.scrollLeft = 16; input.clientWidth = 30;
+  input.fire("keyup"); assert.equal(cursor.style.left, "24px"); assert.equal(cursor.hidden, false);
+  input.fire("compositionstart"); assert.equal(surface.dataset.composing, "true"); assert.equal(cursor.hidden, true);
+  ui.submit("Albin"); assert.equal(input.attributes["aria-label"], "Hva heter du?");
+  input.fire("compositionend"); ui.submit("Albin");
+  assert.equal(input.attributes["aria-label"], "Hvor gammel er du?");
+  document.activeElement = undefined; input.fire("blur"); assert.equal(surface.dataset.focused, "false");
+});
+
+test("start uten spørsmål har klikkbar Fortsett på mobil og trenger ikke en skrivekommando", async t => {
+  const story = inputStory(); story.nodes[0].fields = [];
+  story.nodes[1].text = "Ferdig";
+  const ui = await load(t, { story, desktop: false });
+  assert.equal(ui.get("command-form").hidden, true);
+  assert.match(ui.get("choices").textContent, /\[Enter\] Fortsett/);
+  ui.click(1); assert.equal(ui.get("interaction").hidden, true);
+  assert.match(ui.get("transcript").textContent, /> Fortsett[\s\S]*Ferdig/);
+});
+
+test("en overgang endrer ikke tidligere utskrift og hopper ikke ned når spilleren har bladd opp", async t => {
+  const ui = await load(t, { story: loopStory() });
+  ui.click(1);
+  const first = ui.get("transcript").children[0], before = first.textContent;
+  ui.scroller.scrollTop = 100;
+  ui.click(1);
+  assert.equal(first.textContent, before); assert.equal(ui.scroller.scrollTop, 100);
+  assert.ok(ui.get("transcript").children.every(scene => !scene.scrolled));
 });
 
 test("ekte spillvisning laster testkopien lokalt med seed og laster aldri demohistorien", async t => {

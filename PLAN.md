@@ -81,7 +81,7 @@ Spilleren skal kunne:
 
 Skrivemaskinanimasjoner skal kunne hoppes over slik at det ikke blir frustrerende å spille flere ganger.
 
-Avklart for konsolliterasjonen: Kommandolinjen vises på PC, mens mobil bruker klikkbare tekstvalg. Teksten vises med en rask skrivemaskineffekt som kan hoppes over. Redusert bevegelse gir umiddelbar tekstvisning.
+Avklart for konsolliterasjonen: Én kommandolinje med `>` og blinkende blokkmarkør brukes til valgnummer på PC og tekstsvar på begge plattformer. Mobil bruker ellers klikkbare tekstvalg. Flere spørsmål stilles ett om gangen. Teksten skrives med omtrent 100 tegn i sekundet og kan hoppes over. Valg og spørsmål vises først når utskriften er ferdig. Redusert bevegelse gir umiddelbar tekstvisning og en stillestående markør.
 
 Den felles spillvisningen brukes også i testspill og har lik monospace-typografi, tekstknapper med hakeparenteser og ingen hendelsestitler. Hver hendelse viser totalverdier for stats og poeng på første rad, med faktiske endringer under de tilhørende tallene. Tidligere tekster, svar og verdier blir stående. Spilleren kan rulle fritt; ingen knapp for å hoppe til siste hendelse vises. Testoppsettet kan åpne vanlig spillvisning i en ny fane med en lokal kopi av utkastet og valgte startverdier og seed, uten å publisere historien.
 
@@ -96,7 +96,7 @@ Dette er viktig for å unngå at antallet hendelser som må skrives vokser ekspo
 Hver hendelse skal ha en unik ID og kan inneholde:
 
 - Beskrivende tekst.
-- Valgfritt klokkeslett. Hendelser uten klokkeslett beholder sist angitte tidspunkt.
+- Valgfritt klokkeslett. Hendelser uten eget klokkeslett viser ingen tid; forrige tidspunkt beholdes bare internt for tidskontrollen.
 - Lokasjon.
 - Svaralternativer.
 - Effekter på spillerens stats.
@@ -199,7 +199,7 @@ For handlinger som kan mislykkes, skal spilleren som standard få et hint om ris
 
 ### Dagens tidslinje
 
-Temafestene følger en fast hovedrekkefølge, med sideveier som kan møtes igjen. Utvalgte hendelser har et klokkeslett som angir hvor i dagen spilleren befinner seg. Hendelser uten eget klokkeslett beholder det sist angitte tidspunktet. Grafens koblinger bestemmer progresjonen mellom festene.
+Temafestene følger en fast hovedrekkefølge, med sideveier som kan møtes igjen. Utvalgte hendelser har et klokkeslett som angir hvor i dagen spilleren befinner seg. Tid og sted vises bare på hendelser som selv oppgir dem. Motoren beholder forrige tidspunkt internt for tidskontrollen. Grafens koblinger bestemmer progresjonen mellom festene.
 
 ### Tilfeldige utfall
 

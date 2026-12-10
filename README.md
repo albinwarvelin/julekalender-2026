@@ -4,13 +4,17 @@ Et nettleserbasert tekstspill til julekalenderen i NTNUI Orientering. Spillmotor
 
 Foreløpig finnes en spillbar konsollprototype, spillmotor, historievalidering og en fiktiv testhistorie. Spillet bruker en sammenhengende logg med lik monospace-typografi og klikkbare tekstvalg som `[1] Bli med`. Hendelsestitler vises bare i editoren. Tidligere hendelser og beslutninger blir stående som tekst, mens bare siste hendelse har aktive valg og skrivefelt. På PC kan du også skrive nummeret og trykke Enter. Omstart tømmer loggen og starter en ny runde.
 
-«Vis hele teksten» hopper over animasjonen. Nettleserens innstilling for redusert bevegelse viser teksten umiddelbart. Kommandolinjen vises for enheter med presis peker og støtte for hover, normalt PC med mus eller styreflate; på berøringsenheter brukes tekstvalgene.
+Teksten skrives med to tegn hvert 20. millisekund, omtrent 100 tegn i sekundet. Valg og spørsmål vises først når teksten er ferdig. «Vis hele teksten» eller Enter under utskrift hopper over animasjonen uten å ta et valg. Nettleserens innstilling for redusert bevegelse viser teksten umiddelbart og bruker en stillestående markør.
+
+Spillet har én aktiv `>`-linje med et rammefritt, ekte tekstfelt og blinkende blokkmarkør ved innsettingspunktet. På PC brukes samme felt til valgnummer og tekstsvar; på berøringsenheter brukes trykkbare tekstvalg og svarfelt ved spørsmål. Flere spørsmål stilles ett om gangen. Svarene valideres underveis, men motoren mottar dem samlet etter siste spørsmål. På mobil har tekstsvar også en ren `[ Enter ]`-kommando, siden enkelte skjermtastaturer mangler Enter. Farger og typografi er felles for spillet og testspillingen.
 
 Når bare ett valg vises, merkes det med «Enter» i stedet for et nummer. På PC kan du trykke Enter med tom kommandolinje for å gå videre; valget kan også klikkes eller trykkes på mobil. Ved flere valg vises de vanlige numrene. Dette gjelder også testspillingen i editoren.
 
 Hver hendelse viser stats og poeng i to rader: totalverdiene på første rad og endringene rett under de tilhørende tallene. Uendrede verdier har tomt felt på andre rad. Endringen beregnes fra faktisk tilstand før og etter overgangen, inkludert mellomliggende betingelser og trekninger og eventuelle maks-/minimumsgrenser. Loggen beholder verdiene ved hver hendelse. Stats og poeng vises med norsk desimalkomma, høyst to desimaler og uten overflødige nuller, for eksempel `1,2` og `1,23`. Avrundingen gjelder bare visningen; motoren beholder den fulle presisjonen i beregninger og betingelser.
 
-Et nytt valg viser starten på den nye hendelsen. Skrivemaskineeffekten følger bunnen bare når spilleren allerede er nederst; når spilleren blar opp, flyttes ikke visningen tilbake. Historiske tekster og svar er øyeblikksbilder og endres ikke av senere variabelverdier. Loggen lagres ikke mellom sideoppdateringer.
+Ny utskrift følger bunnen bare når spilleren allerede er nederst; når spilleren blar opp, flyttes ikke visningen tilbake. Historiske tekster og svar er øyeblikksbilder og endres ikke av senere variabelverdier. Loggen lagres ikke mellom sideoppdateringer. Tid og sted vises bare på hendelser som selv oppgir dem; tomme felt arver ingen synlig verdi. Motoren husker fortsatt siste tidspunkt for å kontrollere tidslinjen.
+
+Konsollendringen krever `public/css/game.css`, `public/js/player.js`, `public/js/input-form.js`, `public/js/engine.js` og `public/editor/app.js` i de tilsvarende mappene under `/web/folk/albinw/o-dag/`. Last inn på nytt med Ctrl+Shift+R etter at alle filene er kopiert. Historier og databaseformat er uendret.
 
 ## Lokal utvikling
 

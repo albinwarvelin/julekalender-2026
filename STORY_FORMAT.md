@@ -27,7 +27,7 @@ Blokkene lagres som en liste, slik at dupliserte ID-er kan oppdages ved valideri
 
 Begge har `id`, `type`, `title`, `text`, `fields` og `next`, samt valgfrie `time`, `showTime`, `location` og `effects`. Hvert felt har `variable` (ID i `variables`) og `prompt` (spørsmålet). Ingen felt er forhåndsdefinert. En startblokk kan ha tom spørsmålsliste og må være historiens start, uten innkommende koblinger. En inndatablokk har minst ett spørsmål. Det er én vei videre.
 
-Spilleren leser hendelsesteksten og svarer på spørsmålene før Fortsett. Alle svar er obligatoriske; mellomrom alene teller ikke som tekst. Tall må være endelige og kan skrives med komma eller punktum. Svarene lagres samtidig; ugyldige eller gamle innsendinger endrer ikke tilstanden. Blokkens eventuelle effekter brukes én gang ved godkjent innsending.
+Spilleren leser hendelsesteksten og svarer på spørsmålene ett om gangen i den samme kommandolinjen. Alle svar er obligatoriske; mellomrom alene teller ikke som tekst. Tall må være endelige og kan skrives med komma eller punktum. Grensesnittet validerer hvert svar, men motoren mottar og lagrer alle svarene samtidig etter siste spørsmål. Ugyldige eller gamle innsendinger endrer ikke tilstanden. Blokkens eventuelle effekter brukes én gang ved godkjent innsending. En startblokk uten spørsmål har et Fortsett-valg.
 
 Eksempel på et spørsmål når `variables` inneholder `"name": { "label": "Navn", "type": "text" }`:
 
@@ -159,11 +159,11 @@ Effekter gjennomføres én gang ved et godkjent valg eller en automatisk overgan
 
 ## Tid og lokasjon
 
-`time` er et klokkeslett på formen `HH:MM` for samme dag. I demoen har første temafest `10:00` og neste `12:00`. Hendelser og sluttblokker uten klokkeslett beholder sist angitte tid. Det beregnes ingen minutter for hvert valg.
+`time` er et klokkeslett på formen `HH:MM` for samme dag. I demoen har første temafest `10:00` og neste `12:00`. Hendelser og sluttblokker uten eget klokkeslett viser ingen tid. Motoren beholder sist angitte tid internt for å avvise overganger bakover i tid. Det beregnes ingen minutter for hvert valg.
 
-`showTime: false` skjuler klokkeslettet på den aktuelle hendelsen eller sluttblokken. Manglende felt eller `true` viser tiden som vanlig. Innstillingen arves ikke: neste hendelse viser tiden igjen med mindre den også har `showTime: false`. Tiden lagres og kontrolleres fortsatt i spilltilstanden; `getView().time` er `null` når tiden er skjult. Et eget `time` på en hendelse gjelder derfor tidslinjen selv om visningen er skjult.
+`showTime: false` skjuler klokkeslettet på den aktuelle hendelsen eller sluttblokken. Manglende felt eller `true` viser blokkens eget klokkeslett hvis det finnes. Innstillingen arves ikke. Tiden lagres og kontrolleres fortsatt i spilltilstanden; `getView().time` er `null` når tiden er skjult eller ikke er angitt på blokken. Et eget `time` gjelder derfor tidslinjen selv om visningen er skjult.
 
-Valgfri `location` fungerer på samme måte: den oppdateres når den er angitt og beholdes ellers. Betingelsesblokker har verken klokkeslett eller lokasjon. Grafens koblinger bestemmer dagens faste hovedrekkefølge, mens sideveier kan møtes igjen. Testspilling og validering skal varsle om koblinger som sender klokken bakover.
+Valgfri `location` vises bare når den er angitt på den aktuelle blokken. `getView().location` er ellers `null`; tidligere sted vises ikke videre. Betingelsesblokker har verken klokkeslett eller lokasjon. Grafens koblinger bestemmer dagens faste hovedrekkefølge, mens sideveier kan møtes igjen. Testspilling og validering skal varsle om koblinger som sender klokken bakover.
 
 ## Eksempel på spilltilstand
 

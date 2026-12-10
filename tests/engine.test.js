@@ -133,11 +133,11 @@ test("stats begrenses til grensene, mens poeng kan være negative", () => {
   assert.equal(game.getState().score, -100);
 });
 
-test("en avsluttet runde avviser videre valg og beholder tid og sted", () => {
+test("en avsluttet runde avviser videre valg og skjuler tid og sted uten egne felt", () => {
   const game = reachDisco(createGame(demo)); choose(game, "go_home");
   assert.equal(game.getView().endingId, "end_home");
-  assert.equal(game.getView().time, "12:00");
-  assert.equal(game.getView().location, "Neste leilighet på Moholt");
+  assert.equal(game.getView().time, null);
+  assert.equal(game.getView().location, null);
   const before = game.getState();
   assert.throws(() => choose(game, "go_home"), { code: "game-ended" });
   assert.deepEqual(game.getState(), before);
@@ -241,8 +241,27 @@ test("skjult klokkeslett gjelder bare aktuell hendelse og endrer ikke tidslinjen
   assert.equal(game.getView().time, null);
   assert.equal(game.getState().time, "10:00");
   choose(game, "help_friend");
-  assert.equal(game.getView().time, "10:00");
+  assert.equal(game.getView().time, null);
   assert.equal(game.getState().time, "10:00");
+});
+
+test("tid og sted vises bare der de er angitt, og tidskontrollen beholder forrige tidspunkt", () => {
+  const story = loopStory();
+  story.nodes = [
+    { id: "room", type: "scene", title: "Start", text: "Start", time: "10:00", location: "Hjemme", choices: [{ id: "next", text: "Videre", next: "blank" }] },
+    { id: "blank", type: "scene", title: "Uten metadata", text: "Uten metadata", choices: [{ id: "next", text: "Videre", next: "place" }] },
+    { id: "place", type: "scene", title: "Bare sted", text: "Bare sted", location: "Ute", choices: [{ id: "next", text: "Videre", next: "done" }] },
+    { id: "done", type: "end", title: "Bare tid", text: "Ferdig", time: "11:00" },
+  ];
+  const game = createGame(story);
+  assert.equal(game.getView().time, "10:00"); assert.equal(game.getView().location, "Hjemme");
+  choose(game, "next");
+  assert.equal(game.getView().time, null); assert.equal(game.getView().location, null);
+  assert.equal(game.getState().time, "10:00");
+  choose(game, "next");
+  assert.equal(game.getView().time, null); assert.equal(game.getView().location, "Ute");
+  choose(game, "next");
+  assert.equal(game.getView().time, "11:00"); assert.equal(game.getView().location, null);
 });
 
 test("også sluttblokker kan skjule klokkeslett uten å endre lagret tid", () => {

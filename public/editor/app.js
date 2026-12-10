@@ -259,7 +259,13 @@ const graph = createGraph({
   viewport: $("graph-viewport"), canvas: $("graph-canvas"), world: $("graph-world"), zoomLabel: $("zoom-label"),
   onSelect: id => select(id),
   canUpdate: () => !typingPending && !composingInputs.size,
-  onError(error) { $("notice").textContent = `Grafberegning feilet: ${error.message}`; },
+  onError(error, { nodeId } = {}) {
+    const message = `Grafberegning feilet: ${error.message}`;
+    if (!nodeId) { $("notice").textContent = message; return; }
+    const link = el("button", `${message} Trykk for å vise blokken.`, "graph-error-link"); link.type = "button";
+    link.addEventListener("click", () => { if (story().nodes.some(node => node.id === nodeId)) select(nodeId, true); });
+    $("notice").replaceChildren(link);
+  },
   onMove(id, position) {
     graph.cancelLayout();
     editor.move(id, position);
@@ -472,7 +478,7 @@ function renderNode() {
     field(form, "Vis klokkeslett", node.showTime === false ? "false" : "true", value => editNode(current => {
       if (value === "true") delete current.showTime; else current.showTime = false;
     }, "showTime"), { options: [["true", "Vis tiden på denne hendelsen"], ["false", "Skjul tiden på denne hendelsen"]], path: `${form.dataset.path}/showTime` });
-    helpTip(form, "Hjelp til tid og sted", "Tom tid eller sted beholder verdien fra forrige hendelse. Skjul klokkeslett hvis tiden er irrelevant her; tidslinjen fortsetter uendret i neste hendelse.");
+    helpTip(form, "Hjelp til tid og sted", "Bare denne hendelsens tid og sted vises i spillet. Tomme felt vises ikke. Skjul klokkeslett hvis tiden er irrelevant her; tidligere tid huskes fortsatt ved kontroll av tidslinjen.");
   }
   if (node.type === "end") { helpTip(form, "Hjelp til sluttblokker", "Her avsluttes runden. En sluttblokk har ingen videre kobling."); return; }
   if (node.type === "random") {
