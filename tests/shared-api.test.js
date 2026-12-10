@@ -151,6 +151,22 @@ test("PHP-API: samtidig redigering, atomiske konflikter, markeringer og prosjekt
     current = await request("Isak", "poll", { revision: -1 });
   });
 
+  await t.test("variabeleffekter lagres og deles av PHP, også ved endring av bare en blokk", async () => {
+    const draft = structuredClone(current.project);
+    draft.story.variables = { ...draft.story.variables, name: { label: "Navn", type: "text" }, age: { label: "Alder", type: "number" } };
+    const node = draft.story.nodes.find(node => node.id === "start");
+    node.effects = { variables: { name: "Albin", age: 25.125 } };
+    current = await request("Albin", "replace", { revision: current.revision, project: draft });
+    const received = await request("Peter", "poll", { revision: -1 });
+    assert.deepEqual(received.project.story.nodes.find(node => node.id === "start").effects, node.effects);
+    node.effects.variables.name = "Peter";
+    const saved = await request("Peter", "save", { delta: true, revision: current.revision, changes: [{ key: "node:start", version: current.versions["node:start"], value: { node, position: null } }] });
+    assert.equal(saved.changes.find(change => change.key === "node:start").value.node.effects.variables.name, "Peter");
+    current = await request("Isak", "poll", { revision: -1 });
+    const invalid = structuredClone(current.project); invalid.story.nodes.find(node => node.id === "start").effects.variables.name = true;
+    await request("Peter", "replace", { revision: current.revision, project: invalid }, 400);
+  });
+
   await t.test("deltasvar inneholder endringer fra andre, slettinger og nyeste verdi etter flere revisjoner", async () => {
     const since = current.revision;
     const ending = current.project.story.nodes.find(node => node.id === "ending");

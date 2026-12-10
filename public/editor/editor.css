@@ -129,7 +129,10 @@ fieldset { margin: 1rem 0; border: 1px solid var(--line); border-radius: 7px; pa
 legend { padding: 0 0.3rem; font-size: 0.875rem; font-weight: 600; }
 .item-header { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap; }
 .item-header button { font-size: 0.8rem; padding: 0.3rem 0.5rem; }
-details.effects { margin-top: 0.8rem; } details.effects summary { cursor: pointer; color: var(--accent); font-size: 0.875rem; }
+.effects { margin-top: 0.8rem; }
+.effect-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }
+.effect-row button { font-size: 0.8rem; }
+.effect-picker { margin-top: 0.5rem; }
 .section-header { display: flex; justify-content: space-between; gap: 0.5rem; align-items: center; margin: 1.3rem 0 0.5rem; }
 .section-header button { font-size: 0.875rem; }
 .inspector-heading { margin-bottom: 1rem; }

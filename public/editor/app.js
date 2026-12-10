@@ -389,39 +389,56 @@ function conditionEditor(parent, condition, update, key, path) {
 }
 
 function effectsEditor(parent, owner, getOwner, key) {
-  const details = el("details", "", "effects");
-  const base = key === "shared" ? $("node-form").dataset.path : `${$("node-form").dataset.path}/${key}`;
+  const section = el("section", "", "effects"); section.append(el("h3", "Effekter"));
+  const base = ["shared", "input-effects"].includes(key) ? $("node-form").dataset.path : `${$("node-form").dataset.path}/${key}`;
   const effect = owner.effects ?? {};
-  const parts = [];
-  for (const [id, value] of Object.entries(effect.stats ?? {})) parts.push(`${story().stats[id]?.label ?? id} ${value >= 0 ? "+" : ""}${formatNumber(value)}`);
-  if (effect.score) parts.push(`Poeng ${effect.score >= 0 ? "+" : ""}${formatNumber(effect.score)}`);
-  for (const [id, value] of Object.entries(effect.flags ?? {})) parts.push(`${id}: ${value ? "ja" : "nei"}`);
-  details.append(el("summary", parts.length ? `Effekter: ${parts.join(", ")}` : "Effekter · ingen endringer"));
-  helpTip(details, "Hjelp til effekter", "Tall legges til dagens verdi. Negativt tall trekker fra. Tomme flaggvalg lar flagget være uendret.");
-  function update(section, name, value) {
+  function update(collection, name, value, rebuild = false, remove = false) {
     editNode(node => {
-      const target = getOwner(node);
-      target.effects ??= {};
-      if (section === "score") target.effects.score = value;
-      else {
-        target.effects[section] ??= {};
-        if (value === "") delete target.effects[section][name];
-        else target.effects[section][name] = section === "flags" ? value === "true" : value;
+      const target = getOwner(node); target.effects ??= {};
+      if (collection === "score") {
+        if (remove) delete target.effects.score; else target.effects.score = value;
+      } else {
+        target.effects[collection] ??= {};
+        if (remove) delete target.effects[collection][name]; else target.effects[collection][name] = value;
+        if (!Object.keys(target.effects[collection]).length) delete target.effects[collection];
       }
-    }, `${key}/effects/${section}/${name}`);
-    details.firstChild.textContent = "Effekter · endringene er lagret";
+      if (!Object.keys(target.effects).length) delete target.effects;
+    }, `${key}/effects/${collection}/${name}/${remove ? "remove" : rebuild ? "add" : "value"}`, rebuild);
   }
-  for (const id of new Set([...Object.keys(story().stats), ...Object.keys(effect.stats ?? {})])) {
-    field(details, `${story().stats[id]?.label ?? `${id} (slettet stat)`}: endring`, Object.hasOwn(effect.stats ?? {}, id) ? effect.stats[id] : 0, value => update("stats", id, value), { type: "number", path: `${base}/effects/stats/${pointerKey(id)}` });
-    if (!Object.hasOwn(story().stats, id)) button(details, `Fjern statseffekt: ${id}`, () => editNode(node => { delete getOwner(node).effects.stats[id]; }, `${key}/remove-stat/${id}`, true), "danger");
+  function row(collection, id, label, value, options = {}) {
+    const line = el("div", "", "effect-row"); section.append(line);
+    field(line, label, value, next => update(collection, id, collection === "flags" ? next === "true" : next), {
+      ...options, path: `${base}/effects/${collection}${collection === "score" ? "" : `/${pointerKey(id)}`}`,
+    });
+    const remove = button(line, "Fjern", () => update(collection, id, undefined, true, true), "danger");
+    remove.title = `Fjern effekt: ${collection === "score" ? "Poeng" : id}`; remove.setAttribute("aria-label", remove.title);
   }
-  field(details, "Poeng: endring", effect.score ?? 0, value => update("score", "score", value), { type: "number", path: `${base}/effects/score` });
-  for (const id of new Set([...Object.keys(story().initialState.flags), ...Object.keys(effect.flags ?? {})])) {
-    field(details, `Flagg: ${id}`, Object.hasOwn(effect.flags ?? {}, id) ? String(effect.flags[id]) : "", value => update("flags", id, value),
-      { options: [["", "Uendret"], ["true", "Sett til ja"], ["false", "Sett til nei"]], path: `${base}/effects/flags/${pointerKey(id)}` });
+  for (const [id, value] of Object.entries(effect.stats ?? {})) {
+    row("stats", id, `${story().stats[id]?.label ?? `${id} (slettet stat)`}: endring`, value, { type: "number" });
   }
-  if (owner.effects) button(details, "Fjern effekter", () => editNode(node => { delete getOwner(node).effects; }, `${key}/remove-effects`, true), "danger");
-  parent.append(details);
+  if (Object.hasOwn(effect, "score")) row("score", "score", "Poeng: endring", effect.score, { type: "number" });
+  for (const [id, value] of Object.entries(effect.flags ?? {})) row("flags", id, `Flagg: ${id}`, String(value), { options: [["true", "Sett til ja"], ["false", "Sett til nei"]] });
+  for (const [id, value] of Object.entries(effect.variables ?? {})) {
+    const definition = story().variables?.[id];
+    row("variables", id, `Variabel: @${id}${definition ? "" : " (slettet variabel)"}`, value, { type: definition?.type === "number" || (!definition && typeof value === "number") ? "number" : "text" });
+  }
+  const picker = el("div", "", "effect-picker"); picker.hidden = true;
+  const available = [["", "Velg en effekt \u2026"]];
+  for (const [id, stat] of Object.entries(story().stats)) if (!Object.hasOwn(effect.stats ?? {}, id)) available.push([`stats/${id}`, `Stat: ${stat.label} (${id})`]);
+  if (!Object.hasOwn(effect, "score")) available.push(["score/score", "Poeng"]);
+  for (const id of Object.keys(story().initialState.flags)) if (!Object.hasOwn(effect.flags ?? {}, id)) available.push([`flags/${id}`, `Flagg: ${id}`]);
+  for (const [id, variable] of Object.entries(story().variables ?? {})) if (!Object.hasOwn(effect.variables ?? {}, id)) available.push([`variables/${id}`, `Variabel: ${variable.label} (@${id})`]);
+  const input = field(picker, "Velg effekt", "", value => {
+    if (!value) return;
+    const [collection, id] = value.split("/");
+    update(collection, id, collection === "flags" ? true : collection === "variables" && story().variables[id].type === "text" ? "" : 0, true);
+    const added = fields.get(`${base}/effects/${collection}${collection === "score" ? "" : `/${pointerKey(id)}`}`)?.input;
+    added?.focus(); added?.select?.();
+  }, { options: available });
+  input.size = Math.min(available.length, 8);
+  const add = button(section, "+ Legg til effekt", () => { picker.hidden = !picker.hidden; if (!picker.hidden) input.focus(); });
+  add.disabled = available.length === 1;
+  section.append(picker); parent.append(section);
 }
 
 function itemActions(parent, index, count, remove, move) {
@@ -467,7 +484,7 @@ function renderNode() {
   }, { commit: true, tip: "ID-er bruker små engelske bokstaver (a–z), tall og understrek (_), og starter med en bokstav. Koblingene oppdateres automatisk når du endrer blokk-ID." });
   if (!["check", "random"].includes(node.type)) {
     field(form, "Hendelsestekst", node.text, value => editNode(current => { current.text = value; }, "text"), { area: true,
-      tip: "Sett inn verdier med @variabel, @stats.id, @flags.id og @score (poeng). Bruk ID-en fra «Variabler». Flagg vises som ja/nei. Skriv @@ for et vanlig @-tegn. En eksisterende variabel med ID score beholder @score." });
+      tip: "Skriv ## foran et ord for oransje tekst, for eksempel ##Marie ##Kvarme. ##@variabel markerer hele verdien. Sett inn verdier med @variabel, @stats.id, @flags.id og @score (poeng). Bruk ID-en fra «Variabler». Flagg vises som ja/nei. Skriv @@ for et vanlig @-tegn. En eksisterende variabel med ID score beholder @score." });
     const row = el("div", "", "field-row"); row.dataset.path = form.dataset.path; form.append(row);
     field(row, "Klokkeslett", node.time ?? "", value => editNode(current => {
       if (value) current.time = value; else delete current.time;
@@ -607,6 +624,7 @@ function effectSummary(effects = {}) {
   const values = Object.entries(effects.stats ?? {}).map(([id, value]) => `${story().stats[id]?.label ?? id} ${value > 0 ? "+" : ""}${formatNumber(value)}`);
   if (effects.score !== undefined) values.push(`Poeng ${effects.score > 0 ? "+" : ""}${formatNumber(effects.score)}`);
   values.push(...Object.entries(effects.flags ?? {}).map(([id, value]) => `${id}: ${value ? "Ja" : "Nei"}`));
+  values.push(...Object.entries(effects.variables ?? {}).map(([id, value]) => `@${id} = ${typeof value === "number" ? formatNumber(value) : JSON.stringify(value)}`));
   return values.join(" · ") || "Ingen effekter";
 }
 function openSettings() { editor.endGroup(); $("settings-error").textContent = ""; renderSettings(); markFields(); $("settings-dialog").showModal(); }

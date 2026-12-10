@@ -2,8 +2,8 @@ import { formatNumber } from "./numbers.js";
 import { inputValues, isInput } from "./variables.js";
 import { createConsoleInput } from "./input-form.js";
 import { renderSeed } from "./seed-view.js";
-
-const TYPING_INTERVAL = 20, CHARACTERS_PER_TICK = 2;
+import { createTextWriter } from "./text.js";
+import { typingFrames } from "./typing.js";
 
 // The published game and editor use the same DOM, controls and transcript.
 export function createPlayer(root, { createGame, animate = true, idPrefix = "", scroller, onClose } = {}) {
@@ -15,11 +15,11 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
   }
   root.replaceChildren();
   const consoleRoot = element("section", "", "console-player"); root.append(consoleRoot);
+  consoleRoot.tabIndex = -1;
   const header = element("header", "", "game-header");
   header.append(element("h1", onClose ? "O-DAG SIMULATOR / TESTSPILL" : "O-DAG SIMULATOR"));
   const restart = element("button", "[ Start på nytt ]", "text-button", "restart"); restart.type = "button"; restart.hidden = true;
-  const skip = element("button", "[ Vis hele teksten ]", "text-button", "skip-typing"); skip.type = "button"; skip.hidden = true;
-  header.append(restart, skip);
+  header.append(restart);
   if (onClose) { const close = element("button", "[ Lukk testspill ]", "text-button"); close.type = "button"; close.addEventListener("click", onClose); header.append(close); }
   const transcript = element("div", "", "transcript", "transcript");
   transcript.setAttribute("role", "log"); transcript.setAttribute("aria-label", "Spillhistorikk");
@@ -39,14 +39,19 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
   const motion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") ?? { matches: true };
   scroller ??= document.scrollingElement;
   let game, view, scene, clock, stats, score, typing, timer, ready = false, disposed = false;
-  let questionIndex = 0, answers = {};
+  let questionIndex = 0, answers = {}, questionShown = false, choiceButtons = [];
+  let tap = null, suppressedClick = null;
+
+  function prefixParts(prefix, parts) { return parts && [{ text: prefix, highlight: false }, ...parts]; }
+  function writeText(node, text, parts) { createTextWriter(node, text, parts).write(); return node; }
+  function proseWriter(node, text, parts, pauseBefore = 0) { return { ...createTextWriter(node, text, parts), paced: true, pauseBefore }; }
 
   function followOutput(write) {
     const follow = scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
     write();
     if (follow) scroller.scrollTop = scroller.scrollHeight;
   }
-  function stopTyping() { clearTimeout(timer); typing = null; skip.hidden = true; }
+  function stopTyping() { clearTimeout(timer); typing = null; }
   function focusControls() {
     if (!ready) return;
     if (view.type === "end") restart.focus({ preventScroll: true });
@@ -56,23 +61,59 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     if (!typing) return;
     const job = typing;
     followOutput(() => {
-      job.output.textContent = job.text; stopTyping(); scene.setAttribute("aria-busy", "false");
-      ready = true; renderControls(); renderSeed(scene, view.seed, "text-button ascii-button");
+      job.write(); stopTyping(); scene.setAttribute("aria-busy", "false"); interaction.setAttribute("aria-busy", "false");
+      ready = true; job.done();
     });
     focusControls();
   }
+  function playOutput(writers, done) {
+    stopTyping(); ready = false; interaction.hidden = true; command.disabled = true;
+    scene.setAttribute("aria-busy", "true"); interaction.setAttribute("aria-busy", "true");
+    updatePromptVisibility();
+    const job = {
+      length: writers.reduce((sum, writer) => sum + writer.length, 0), done,
+      write(count = Infinity) {
+        for (const writer of writers) {
+          if (count > 0 && writer.reveal) { writer.reveal(); writer.reveal = null; }
+          writer.write(count); count -= writer.length;
+        }
+      },
+    };
+    typing = job;
+    if (!animate || motion.matches || !job.length) { finishTyping(); return; }
+    const frames = typingFrames(writers);
+    let frameIndex = 0;
+    const active = document.activeElement;
+    if (desktop.matches && (!active || active === document.body || consoleRoot.contains(active))) consoleRoot.focus({ preventScroll: true });
+    function tick() {
+      if (typing !== job || disposed) return;
+      const frame = frames[frameIndex++];
+      followOutput(() => job.write(frame.position));
+      if (frame.position >= job.length) finishTyping(); else timer = setTimeout(tick, frame.delay);
+    }
+    tick();
+  }
   function renderScene(previous) {
-    ready = false; questionIndex = 0; answers = {};
+    ready = false; questionIndex = 0; answers = {}; questionShown = false;
+    const writers = [];
     interaction.hidden = true; command.disabled = true; choices.replaceChildren();
     scene = element("article", "", "scene"); scene.setAttribute("aria-busy", "true");
+    if (previous) {
+      const divider = element("p", "-".repeat(256), "scene-divider");
+      divider.setAttribute("aria-hidden", "true"); scene.append(divider);
+    }
     // Earlier snapshots remain complete and immutable in the scrollback.
     for (const node of [clock, stats, score]) if (node) node.id = "";
     const meta = element("p", "", "scene-meta");
     clock = element("span", view.time ? `Klokken ${view.time}` : "", "", "clock"); clock.hidden = !view.time;
-    meta.append(clock, element("span", `${view.time && view.location ? " · " : ""}${view.location ?? ""}`));
+    const locationPrefix = view.time && view.location ? " · " : "";
+    const location = element("span");
+    meta.append(clock, location);
+    writers.push(createTextWriter(clock, clock.textContent), createTextWriter(location, locationPrefix + (view.location ?? ""), prefixParts(locationPrefix, view.locationParts)));
     meta.hidden = !view.time && !view.location; scene.append(meta);
     stats = element("div", "", "console-status", "stats"); stats.setAttribute("aria-label", "Stats og endringer ved denne hendelsen");
     const values = [...view.stats, { id: "$score", label: "Poeng", value: view.score }];
+    const totals = [], changes = [];
     for (const stat of values) {
       const column = element("div", "", "stat-column");
       const total = element("span", `${stat.label}: ${formatNumber(stat.value)}`, "stat-total", stat.id === "$score" ? "score" : undefined);
@@ -80,23 +121,20 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
       const before = stat.id === "$score" ? previous?.score : previous?.stats.find(item => item.id === stat.id)?.value;
       const delta = before === undefined ? 0 : stat.value - before;
       const text = formatNumber(delta) === formatNumber(0) ? "" : `${delta > 0 ? "+" : ""}${formatNumber(delta)}`;
-      const change = element("span", text, "stat-delta"); change.style.paddingLeft = `${stat.label.length + 2}ch`;
+      const change = element("span", text, `stat-delta${text && delta < 0 ? " negative" : ""}`); change.style.paddingLeft = `${stat.label.length + 2}ch`;
+      // Reserve both rows so partial output cannot move neighbouring stats.
+      column.style.minWidth = `${Math.max(Array.from(total.textContent).length, stat.label.length + 2 + Array.from(text).length)}ch`;
       if (text) change.setAttribute("aria-label", `Endring i ${stat.label}: ${text}`);
       column.append(total, change); stats.append(column);
+      totals.push(createTextWriter(total, total.textContent)); changes.push(createTextWriter(change, text));
     }
+    writers.push(...totals, ...changes);
     scene.append(stats);
     const output = element("p", "", "scene-text"); scene.append(output); transcript.append(scene);
-    const job = { output, text: view.text }; typing = job;
-    if (!animate || motion.matches) { finishTyping(); return; }
-    skip.hidden = false;
-    const characters = Array.from(view.text); let position = 0;
-    function tick() {
-      if (typing !== job || disposed) return;
-      position += CHARACTERS_PER_TICK;
-      followOutput(() => { output.textContent = characters.slice(0, position).join(""); });
-      if (position >= characters.length) finishTyping(); else timer = setTimeout(tick, TYPING_INTERVAL);
-    }
-    tick();
+    writers.push(proseWriter(output, view.text, view.textParts));
+    if (isInput(view)) appendQuestion(writers);
+    prepareChoices(writers);
+    playOutput(writers, () => { renderControls(); renderSeed(scene, view.seed, "text-button ascii-button"); });
   }
   function updatePromptVisibility() {
     commandForm.hidden = !ready || view.type === "end" || (!desktop.matches && !(isInput(view) && view.fields.length));
@@ -104,9 +142,15 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     mobileSubmit.hidden = desktop.matches || !isInput(view) || !view.fields.length;
     commandInput.update();
   }
+  function appendQuestion(writers) {
+    const field = view.fields[questionIndex];
+    if (!field || questionShown) return;
+    const question = element("p", "", "question"); scene.append(question);
+    writers.push(proseWriter(question, field.prompt, field.promptParts, questionIndex ? 150 : 300));
+    questionShown = true;
+  }
   function askQuestion() {
     const field = view.fields[questionIndex];
-    if (field) scene.append(element("p", field.prompt, "question"));
     command.value = field ? String(field.value) : "";
     command.name = field?.variable ?? "";
     command.inputMode = field?.type === "number" ? "decimal" : "text";
@@ -115,26 +159,52 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     command.setAttribute("aria-label", field?.prompt ?? "Trykk Enter for å gå videre");
     commandInput.update();
   }
+  function prepareChoices(writers) {
+    const actions = isInput(view) ? (view.fields.length ? [] : [{ text: "Fortsett", enabled: true }]) : view.choices;
+    const single = actions.length === 1;
+    const width = single ? "[Enter] ".length : `[${actions.length}] `.length;
+    choiceButtons = [];
+    for (const [index, choice] of actions.entries()) {
+      const prefix = `[${single ? "Enter" : choice.number}] `;
+      const item = element("li"), button = element("button", "", "choice-button");
+      const marker = element("span", "", "choice-marker"), text = element("span", "", "choice-text");
+      button.style.gridTemplateColumns = `${width}ch minmax(0, 1fr)`;
+      button.type = "button"; button.disabled = true; item.hidden = true;
+      const current = view;
+      button.addEventListener("click", () => {
+        if (isInput(current)) { if (current === view) submitAnswer(); }
+        else choose(current, choice);
+      });
+      button.append(marker, text); item.append(button); choices.append(item);
+      choiceButtons.push({ button, enabled: choice.enabled });
+      const markerWriter = createTextWriter(marker, prefix);
+      markerWriter.pauseBefore = index ? 150 : 400;
+      markerWriter.reveal = () => { interaction.hidden = false; item.hidden = false; };
+      writers.push(markerWriter, proseWriter(text, choice.text, choice.textParts));
+      const note = choice.enabled ? choice.hint : choice.disabledReason;
+      if (note) {
+        const label = choice.enabled ? "Hint: " : "Utilgjengelig: ";
+        const row = element("span", "", "choice-note", `choice-note-${index + 1}`);
+        const noteLabel = element("span", "", "choice-note-label"), noteText = element("span");
+        row.hidden = true; row.style.marginLeft = `${width}ch`;
+        row.style.gridTemplateColumns = `${label.length}ch minmax(0, 1fr)`;
+        row.append(noteLabel, noteText); item.append(row);
+        button.setAttribute("aria-describedby", idPrefix + `choice-note-${index + 1}`);
+        const labelWriter = createTextWriter(noteLabel, label);
+        labelWriter.reveal = () => { row.hidden = false; };
+        writers.push(labelWriter, proseWriter(noteText, note, choice.enabled ? choice.hintParts : choice.disabledReasonParts));
+      }
+    }
+  }
   function renderControls() {
-    choices.replaceChildren(); interaction.hidden = view.type === "end";
+    interaction.hidden = view.type === "end";
+    for (const { button, enabled } of choiceButtons) button.disabled = !enabled;
     if (isInput(view)) {
       askQuestion();
-      if (!view.fields.length) {
-        const item = element("li"), button = element("button", "[Enter] Fortsett", "choice-button");
-        button.type = "button"; button.addEventListener("click", () => submitAnswer()); item.append(button); choices.append(item);
-      }
     } else {
       command.value = ""; command.name = ""; command.inputMode = "numeric"; command.enterKeyHint = "send"; command.placeholder = "";
       const single = view.choices.length === 1;
       command.setAttribute("aria-label", single ? "Trykk Enter for å gå videre" : "Skriv nummeret på et valg og trykk Enter");
-      for (const choice of view.choices) {
-        const item = element("li"), button = element("button", `[${single ? "Enter" : choice.number}] ${choice.text}`, "choice-button");
-        button.type = "button"; button.disabled = !choice.enabled;
-        const current = view; button.addEventListener("click", () => choose(current, choice)); item.append(button);
-        const note = choice.enabled ? choice.hint : choice.disabledReason;
-        if (note) item.append(element("span", note, "choice-note"));
-        choices.append(item);
-      }
     }
     updatePromptVisibility();
   }
@@ -147,7 +217,7 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     if (disposed || !ready) return;
     try {
       game.choose({ nodeId: current.nodeId, revision: current.revision, choiceId: choice.id });
-      followOutput(() => { scene.append(element("p", `> ${choice.text}`, "decision")); advance(); });
+      followOutput(() => { scene.append(writeText(element("p", "", "decision"), `> ${choice.text}`, prefixParts("> ", choice.textParts))); advance(); });
     } catch (failure) { error.textContent = failure.message; }
   }
   function submitAnswer() {
@@ -164,14 +234,18 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
         if (field) scene.append(element("p", `> ${typeof value[field.variable] === "number" ? formatNumber(value[field.variable]) : value[field.variable]}`, "decision"));
         else scene.append(element("p", "> Fortsett", "decision"));
         if (last) advance();
-        else { questionIndex++; askQuestion(); focusControls(); }
+        else {
+          questionIndex++; questionShown = false;
+          const writers = []; appendQuestion(writers);
+          playOutput(writers, renderControls);
+        }
       });
     } catch (failure) { error.textContent = failure.message; }
   }
   function start(initialGame) {
     if (disposed) return;
     const next = initialGame ?? createGame();
-    stopTyping(); game = next; view = game.getView(); transcript.replaceChildren();
+    stopTyping(); tap = null; suppressedClick = null; game = next; view = game.getView(); transcript.replaceChildren();
     error.textContent = ""; command.value = ""; loading.hidden = true; restart.hidden = false;
     followOutput(() => renderScene());
   }
@@ -197,7 +271,36 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     event.preventDefault(); if (!event.repeat && view.choices[0].enabled) choose(view, view.choices[0]);
   };
   root.addEventListener("keydown", rootKeyDown);
-  skip.addEventListener("click", () => { finishTyping(); if (!desktop.matches && !isInput(view) && view.type !== "end") choices.querySelector("button:not(:disabled)")?.focus({ preventScroll: true }); });
+  const eventTime = event => event.timeStamp ?? performance.now();
+  const pointerDown = event => {
+    suppressedClick = null;
+    if (disposed || !typing || event.pointerType !== "touch" || event.isPrimary === false || header.contains(event.target) || commandForm.contains(event.target)) { tap = null; return; }
+    tap = { id: event.pointerId, x: event.clientX, y: event.clientY, time: eventTime(event), job: typing };
+  };
+  const pointerMove = event => {
+    if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 10) tap = null;
+  };
+  const pointerCancel = () => { tap = null; };
+  const pointerUp = event => {
+    const gesture = tap; tap = null;
+    if (!gesture || gesture.id !== event.pointerId || disposed) return;
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) return;
+    // The following click may target a choice enabled by finishTyping().
+    // Consume it even if the animation finished while the finger was down.
+    suppressedClick = { id: gesture.id, time: eventTime(event) };
+    if (eventTime(event) - gesture.time > 500 || globalThis.getSelection?.()?.isCollapsed === false) return;
+    if (typing === gesture.job) finishTyping();
+  };
+  const clickCapture = event => {
+    if (!suppressedClick || event.detail === 0 || (event.pointerType && event.pointerType !== "touch")) return;
+    const elapsed = eventTime(event) - suppressedClick.time;
+    if (elapsed < 0 || elapsed > 700) { suppressedClick = null; return; }
+    if (event.pointerId !== undefined && event.pointerId >= 0 && event.pointerId !== suppressedClick.id) return;
+    suppressedClick = null; event.preventDefault(); event.stopImmediatePropagation();
+  };
+  const pointerListeners = { pointerdown: pointerDown, pointermove: pointerMove, pointerup: pointerUp, pointercancel: pointerCancel };
+  for (const [name, listener] of Object.entries(pointerListeners)) root.addEventListener(name, listener, { capture: true, passive: true });
+  root.addEventListener("click", clickCapture, true);
   restart.addEventListener("click", () => start());
   const motionChanged = event => { if (event.matches) finishTyping(); };
   const desktopChanged = () => { if (view) updatePromptVisibility(); };
@@ -205,6 +308,11 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
   return {
     start,
     showError(message) { error.textContent = message; loading.hidden = true; },
-    dispose() { disposed = true; stopTyping(); commandInput.dispose(); root.removeEventListener?.("keydown", rootKeyDown); motion.removeEventListener?.("change", motionChanged); desktop.removeEventListener?.("change", desktopChanged); },
+    dispose() {
+      disposed = true; stopTyping(); tap = null; suppressedClick = null; commandInput.dispose();
+      root.removeEventListener?.("keydown", rootKeyDown); root.removeEventListener?.("click", clickCapture, true);
+      for (const [name, listener] of Object.entries(pointerListeners)) root.removeEventListener?.(name, listener, true);
+      motion.removeEventListener?.("change", motionChanged); desktop.removeEventListener?.("change", desktopChanged);
+    },
   };
 }

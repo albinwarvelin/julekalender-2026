@@ -68,15 +68,15 @@ function schemaMessage(error, story) {
 }
 
 function edges(node, path) {
-  if (node.type === "random") return ["success", "failure"].map(key => ({ next: node[key].next, path: `${path}/${key}/next` }));
+  if (node.type === "random") return ["success", "failure"].map(key => ({ next: node[key].next, path: `${path}/${key}/next`, effects: node[key].effects }));
   if (isInput(node)) return [{ next: node.next, path: `${path}/next` }];
   if (node.type === "scene") {
-    return node.choices.map((choice, index) => ({ next: choice.next, path: `${path}/choices/${index}/next` }));
+    return node.choices.map((choice, index) => ({ next: choice.next, path: `${path}/choices/${index}/next`, effects: choice.effects }));
   }
   if (node.type === "check") {
     return [
-      ...node.cases.map((outcome, index) => ({ next: outcome.next, path: `${path}/cases/${index}/next` })),
-      { next: node.fallback.next, path: `${path}/fallback/next` },
+      ...node.cases.map((outcome, index) => ({ next: outcome.next, path: `${path}/cases/${index}/next`, effects: outcome.effects })),
+      { next: node.fallback.next, path: `${path}/fallback/next`, effects: node.fallback.effects },
     ];
   }
   return [];
@@ -188,6 +188,13 @@ export function* validateStorySteps(story) {
     for (const name of Object.keys(effects.flags ?? {})) {
       if (!Object.hasOwn(story.initialState.flags, name)) issue(errors, "unknown-flag", `${path}/flags/${pointerKey(name)}`, `Ukjent flagg «${name}».`);
     }
+    for (const [name, value] of Object.entries(effects.variables ?? {})) {
+      const definition = story.variables?.[name], field = `${path}/variables/${pointerKey(name)}`;
+      if (!definition) issue(errors, "unknown-variable", field, `Effekten viser til ukjent variabel @${name}. Opprett den under «Variabler», eller fjern effekten.`);
+      else if (definition.type === "number" ? typeof value !== "number" || !Number.isFinite(value) : typeof value !== "string" || !value.trim()) {
+        issue(errors, "variable-value", field, `Skriv ${definition.type === "number" ? "et gyldig tall" : "en tekst som ikke er tom"} som verdi for @${name}.`);
+      }
+    }
   }
   function checkIds(items, path) {
     const seen = new Set();
@@ -199,6 +206,7 @@ export function* validateStorySteps(story) {
   for (const node of story.nodes) {
     yield;
     const path = paths.get(node.id);
+    checkEffects(node.effects, `${path}/effects`);
     for (const edge of edges(node, path)) {
       if (!nodes.has(edge.next)) issue(errors, "missing-target", edge.path, `Blokk «${edge.next}» finnes ikke. Velg en annen «Neste blokk», eller tegn koblingen på nytt.`);
     }
@@ -213,11 +221,9 @@ export function* validateStorySteps(story) {
         issue(warnings, "conditional-dead-end", path, "Alle valg har tilgangskrav. Noen spilltilstander kan bli låst her.");
       }
     } else if (node.type === "random") {
-      checkEffects(node.effects, `${path}/effects`);
       for (const key of ["success", "failure"]) checkEffects(node[key].effects, `${path}/${key}/effects`);
     } else if (node.type === "check") {
       checkIds(node.cases, `${path}/cases`);
-      checkEffects(node.effects, `${path}/effects`);
       for (const [index, outcome] of node.cases.entries()) {
         checkCondition(outcome.when, `${path}/cases/${index}/when`);
         checkEffects(outcome.effects, `${path}/cases/${index}/effects`);

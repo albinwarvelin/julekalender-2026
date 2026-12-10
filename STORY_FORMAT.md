@@ -42,9 +42,11 @@ Eksempel på et spørsmål når `variables` inneholder `"name": { "label": "Navn
 
 En senere tekst kan være `Hei @name!`. `@@` viser et vanlig @-tegn, og spillerens svar settes inn som ren tekst, uten HTML eller ny tolking av @-tegn. Tall formateres med høyst to desimaler; beregningsverdien beholdes.
 
+I spillvisningen markerer `##` neste ord i oransje: `Hei ##Marie ##Kvarme!`. Markeringen slutter før mellomrom eller tegnsetting; bindestrek og apostrof kan inngå i ord. `##@name` markerer hele den innsatte variabelverdien, også hvis den har mellomrom. Det samme gjelder `##@stats.energy`, `##@flags.helped_friend` og `##@score`. Steder, spørsmål, valg, risikohint og sperreforklaringer støtter også markeringen. Syntaksen tolkes før variablene settes inn, slik at `##` i en verdi fra spilleren eller en variabeleffekt forblir bokstavelig tekst. Dette endrer bare presentasjonen, ikke lagrede verdier eller betingelser.
+
 Stats, flagg og poeng kan også nevnes i de samme tekstfeltene: `Du har @stats.energy energi og @score poeng. Hjalp vennen: @flags.helped_friend.` Bruk ID-ene i `stats` og `initialState.flags`, ikke visningsnavnene. Flagg blir `ja` eller `nei`. Henvisningene leser nåværende spilltilstand, inkludert effekter fra overgangen til blokken. Ukjente stats eller flagg gir feltspesifikke feil før testspill og eksport. `@@stats.energy` viser den bokstavelige teksten `@stats.energy`. Ingen omskriving av eksisterende historier er nødvendig; dersom en egendefinert variabel allerede heter `score`, beholder `@score` betydningen som den variabelen og de vanlige kravene til utfylling gjelder.
 
-Variabler må ha verdi ved inngangen til blokken som bruker dem, også i titler, steder, valg, risikohint, sperreforklaringer og spørsmål. Verdier som samles inn i samme blokk er ennå ikke tilgjengelige i blokkens tekst eller spørsmål. Valideringen beregner snittet av verdier garantert av alle nåbare forgjengere og håndterer løkker. Ukjente eller muligens manglende verdier gir feil med felt og manglende vei. Betingelser vurderes konservativt som strukturelt mulige grener.
+Variabler må ha verdi ved inngangen til blokken som bruker dem, også i titler, steder, valg, risikohint, sperreforklaringer og spørsmål. Verdier som samles inn eller settes som en effekt i samme blokk er ennå ikke tilgjengelige i blokkens tekst, spørsmål eller krav. Valideringen beregner snittet av verdier garantert av alle nåbare innkommende koblinger og håndterer løkker. To valg fra samme blokk vurderes separat; en variabeleffekt på bare det ene valget gir ingen garanti etter at veiene møtes. Ukjente eller muligens manglende verdier gir feil med felt og manglende vei. Betingelser vurderes konservativt som strukturelt mulige grener.
 
 Spilltilstanden har `variables`. Testoppsettet kan gi `initialState.variables` med riktige datatyper ved teststart midt i historien; dette kartet er valgfritt og tomt i vanlige nye historier. En inndatablokk forhåndsutfylles med tidligere verdi hvis den besøkes igjen.
 
@@ -147,11 +149,14 @@ Effekter har valgfrie felt:
 {
   "stats": { "energy": -20, "dignity": 5 },
   "score": 15,
-  "flags": { "helped_friend": true }
+  "flags": { "helped_friend": true },
+  "variables": { "name": "Albin", "age": 25 }
 }
 ```
 
 Statseffekter og poengeffekter er endringer som legges til dagens verdi. Stats begrenses til intervallet i `stats` etter hver effektgruppe. Poeng har ingen slik grense og kan være negative. Flagg får verdien som er angitt. Manglende effekter betyr ingen endring.
+
+`effects.variables` setter forhåndsbestemte verdier og erstatter eventuell tidligere verdi. Variabelen må være definert i `variables`, og verdien må ha riktig type. Tekst kan ikke være tom eller bare mellomrom. Verdiene er bokstavelige data; `@`-henvisninger i en slik verdi blir ikke interpolert. Variabeleffekter støttes på valg, felles effekter i betingelser og tilfeldigheter, deres utfall og start-/inndatablokker. Felles effekter brukes før utfallets effekter; ved inndata settes svarene før blokkens effekter. Krav vurderes før effektene i samme blokk. Hvis en overgang avvises, rulles også variabeleffektene tilbake.
 
 Grensesnittene viser tall med høyst to desimaler, norsk desimalkomma og uten overflødige nuller. Dette er bare formatering; JSON-verdier, spilltilstand og beregninger beholder presisjonen sin. Et tall som vises som `1,23`, kan derfor fortsatt være `1.2345` når motoren vurderer en betingelse.
 

@@ -23,6 +23,7 @@ class Element {
   get parentElement() { return this.parent; }
   set innerHTML(value) { throw new Error("Tekst skal aldri tolkes som HTML."); }
   append(...children) { for (const child of children) { child.remove(); child.parent = this; this.children.push(child); } }
+  contains(node) { return this === node || this.children.some(child => child.contains(node)); }
   replaceChildren(...children) { this.children = []; this.text = ""; this.append(...children); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name]; }
@@ -153,7 +154,8 @@ async function load(t, { draft, panels, api, workerClass, measureNodes = {}, fai
     assert.ok(wrapper, `Mangler felt: ${label}`); return wrapper.children[1];
   }
   function findButton(parent, label) {
-    const result = parent.all().find(child => child.tagName === "button" && child.text === label);
+    const text = node => node.text + node.children.map(text).join("");
+    const result = parent.all().find(child => child.tagName === "button" && text(child) === label);
     assert.ok(result, `Mangler knapp: ${label}`); return result;
   }
   return {
@@ -606,7 +608,7 @@ test("arbeidsvisningen sletter flagg og stats, beholder referanser og støtter a
   assert.equal(ui.data().nodes[0].choices[0].effects.stats.energy, -20);
   await ui.get("close-variables").click();
   const choice = ui.get("node-form").children.find(item => item.className === "choice-editor");
-  await ui.findButton(choice, "Fjern statseffekt: energy").click();
+  await choice.all().find(item => item.getAttribute("aria-label") === "Fjern effekt: energy").click();
   assert.equal(Object.hasOwn(ui.data().nodes[0].choices[0].effects.stats, "energy"), false);
   assert.equal(ui.data().nodes[0].choices[0].effects.stats.dignity, 5);
   assert.equal(ui.confirmations.length, 0);
@@ -684,6 +686,42 @@ test("opprett variabel, bytt til inndata, skriv spørsmål og testspill med obli
   await form.fire("submit", { preventDefault() {} }); assert.match(ui.get("preview-input-error").textContent, /Svar på/);
   form.querySelector("input").value = "Isak";
   await form.fire("submit", { preventDefault() {} }); assert.match(screen.textContent, /Hei Isak/);
+});
+
+test("effektlisten viser bare valgte felt og legger til, redigerer, fjerner og angrer alle effekttyper", async t => {
+  const data = copyDemo(); data.variables = { name: { label: "Navn", type: "text" }, age: { label: "Alder", type: "number" } };
+  delete data.nodes[0].choices[1].effects;
+  const ui = await load(t, { draft: JSON.stringify({ format: 1, layoutVersion: LAYOUT_VERSION, story: data, positions: {} }) });
+  const choice = () => ui.get("node-form").children.filter(item => item.className === "choice-editor")[1];
+  const section = () => choice().all().find(item => item.className === "effects");
+  assert.equal(section().tagName, "section"); assert.equal(section().children[0].textContent, "Effekter");
+  assert.equal(section().children.filter(item => item.className === "effect-row").length, 0);
+  assert.equal(section().all().some(item => item.tagName === "summary" || item.className === "help-tip"), false);
+  const before = ui.data();
+  await ui.findButton(section(), "+ Legg til effekt").click();
+  assert.deepEqual(ui.data(), before, "Å åpne listen gjør ingen endring");
+  await ui.input(section(), "Velg effekt", "stats/energy", "change");
+  await ui.input(section(), "Energi: endring", "-10");
+  async function add(value) {
+    await ui.findButton(section(), "+ Legg til effekt").click();
+    await ui.input(section(), "Velg effekt", value, "change");
+  }
+  await add("score/score"); await ui.input(section(), "Poeng: endring", "2.5");
+  await add("flags/helped_friend"); await ui.input(section(), "Flagg: helped_friend", "false", "change");
+  await add("variables/name"); await ui.flush();
+  const error = ui.get("issues").all().find(item => item.tagName === "button" && item.textContent.includes("@name"));
+  assert.ok(error); await error.click();
+  assert.equal(document.activeElement, ui.findField(section(), "Variabel: @name"));
+  await ui.input(section(), "Variabel: @name", "Albin");
+  await add("variables/age"); await ui.input(section(), "Variabel: @age", "25.123");
+  assert.deepEqual(ui.data().nodes[0].choices[1].effects, { stats: { energy: -10 }, score: 2.5, flags: { helped_friend: false }, variables: { name: "Albin", age: 25.123 } });
+  assert.match(choice().children[0].textContent, /@name = "Albin"/);
+  assert.equal(ui.findField(section(), "Velg effekt").children.some(option => option.value === "stats/energy"), false);
+  await section().all().find(item => item.getAttribute("aria-label") === "Fjern effekt: name").click();
+  assert.equal(Object.hasOwn(ui.data().nodes[0].choices[1].effects.variables, "name"), false);
+  await ui.get("undo").click(); assert.equal(ui.data().nodes[0].choices[1].effects.variables.name, "Albin");
+  await ui.get("export").click();
+  assert.deepEqual(JSON.parse(await ui.downloaded[0].text()).nodes[0].choices[1].effects, ui.data().nodes[0].choices[1].effects);
 });
 
 test("valg kobles om i skjemaet og sperring, hint og effekter beholdes ved eksport", async t => {
@@ -1365,7 +1403,7 @@ test("testspill bruker Enter for ett valg og viser stats med høyst to desimaler
   assert.match(ui.get("play-screen").textContent, /55,12/);
   assert.match(ui.get("play-screen").textContent, /Poeng: 1,2/);
   await ui.findButton(ui.get("play-screen"), `[1] ${demo.nodes[0].choices[0].text}`).click();
-  assert.match(ui.get("play-screen").textContent, /\[Enter\] Gjør deg klar til neste fest/);
+  assert.match(ui.get("play-screen").textContent, /\[Enter\]\s+Gjør deg klar til neste fest/);
   assert.equal(document.activeElement, ui.get("preview-command"));
   let prevented = false;
   await ui.get("play-screen").fire("keydown", { key: "Enter", repeat: true, preventDefault() { prevented = true; } });

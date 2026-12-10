@@ -79,22 +79,7 @@
         "flags": {
           "$ref": "#/$defs/flagMap"
         },
-        "variables": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/id"
-          },
-          "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              }
-            ]
-          }
-        }
+        "variables": { "$ref": "#/$defs/variableMap" }
       }
     },
     "nodes": {
@@ -180,6 +165,11 @@
         "type": "boolean"
       }
     },
+    "variableMap": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "anyOf": [{ "type": "string" }, { "type": "number" }] }
+    },
     "effects": {
       "type": "object",
       "additionalProperties": false,
@@ -192,7 +182,8 @@
         },
         "flags": {
           "$ref": "#/$defs/flagMap"
-        }
+        },
+        "variables": { "$ref": "#/$defs/variableMap" }
       }
     },
     "condition": {

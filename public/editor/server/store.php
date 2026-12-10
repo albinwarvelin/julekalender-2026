@@ -38,10 +38,16 @@ function editorCondition(mixed $value): void {
 }
 function editorEffects(mixed $value): void {
     if (!$value instanceof stdClass) throw new EditorRequestError('Effektene har feil format.');
-    editorKeys($value, ['stats', 'score', 'flags']);
+    editorKeys($value, ['stats', 'score', 'flags', 'variables']);
     if (property_exists($value, 'stats')) editorMap($value->stats);
     if (property_exists($value, 'flags')) editorMap($value->flags, true);
     if (property_exists($value, 'score') && !editorNumber($value->score)) throw new EditorRequestError('Poengeffekten må være et tall.');
+    if (property_exists($value, 'variables')) {
+        if (!$value->variables instanceof stdClass) throw new EditorRequestError('Variabeleffektene har feil format.');
+        foreach (get_object_vars($value->variables) as $id => $item) {
+            if (!preg_match('/^[a-z][a-z0-9_]*$/D', $id) || (!is_string($item) && !editorNumber($item))) throw new EditorRequestError('En variabeleffekt har ugyldig ID eller verdi.');
+        }
+    }
 }
 function editorDatabase(): PDO {
     // The SQLite option is only available to the local CLI development server.

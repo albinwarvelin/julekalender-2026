@@ -3,6 +3,7 @@ import { inputValues, interpolate, isInput, normalizeText, textConditionGroups }
 import { formatNumber } from "./numbers.js";
 import { createSeed, drawRandom } from "./random.js";
 import { compileExpression } from "./conditions.js";
+import { formatText } from "./text.js";
 
 const MAX_AUTOMATIC_STEPS = 100;
 
@@ -72,6 +73,7 @@ export function createGame(input, { seed } = {}) {
     state.score += effects.score ?? 0;
     if (!Number.isFinite(state.score)) throw new GameError("invalid-number", "Poengsummen ble en ugyldig tallverdi.");
     Object.assign(state.flags, effects.flags);
+    Object.assign(state.variables, effects.variables);
   }
 
   function settle(state, id) {
@@ -124,34 +126,38 @@ export function createGame(input, { seed } = {}) {
   function getView() {
     const node = nodes.get(state.nodeId);
     const text = value => interpolate(value, state.variables, state);
+    const present = (value, key = "text") => {
+      const parts = formatText(value, text);
+      return { [key]: parts.map(part => part.text).join(""), [`${key}Parts`]: parts };
+    };
     const choices = [];
     for (const choice of node.choices ?? []) {
       const enabled = meets(choice.availableIf, state);
       if (!enabled && choice.unavailable.mode === "hide") continue;
       const target = nodes.get(choice.next);
-      const hint = [choice.hint ? text(choice.hint) : null,
+      const hint = [choice.hint ?? null,
         choice.showProbability && target.type === "random" ? `${formatNumber(target.probability)} % sannsynlighet for suksess` : null].filter(Boolean).join(" · ");
       choices.push({
         id: choice.id,
         number: choices.length + 1,
-        text: text(choice.text),
-        hint: hint || null,
+        ...present(choice.text),
+        ...(hint ? present(hint, "hint") : { hint: null }),
         enabled,
-        disabledReason: enabled ? null : text(choice.unavailable.reason),
+        ...(enabled ? { disabledReason: null } : present(choice.unavailable.reason, "disabledReason")),
       });
     }
     return {
       nodeId: node.id,
       revision: state.history.length,
       type: node.type,
-      title: text(node.title),
-      text: text(node.text),
+      ...present(node.title, "title"),
+      ...present(node.text),
       time: node.showTime === false ? null : node.time ?? null,
-      location: node.location ? text(node.location) : null,
+      ...(node.location ? present(node.location, "location") : { location: null }),
       score: state.score,
       stats: Object.entries(story.stats).map(([id, definition]) => ({ id, ...definition, value: state.stats[id] })),
       choices,
-      fields: (node.fields ?? []).map(field => ({ ...field, ...story.variables[field.variable], prompt: text(field.prompt), value: state.variables[field.variable] ?? "" })),
+      fields: (node.fields ?? []).map(field => ({ ...field, ...story.variables[field.variable], ...present(field.prompt, "prompt"), value: state.variables[field.variable] ?? "" })),
       endingId: state.status === "ended" ? node.id : null,
       seed: state.status === "ended" ? state.seed : null,
     };

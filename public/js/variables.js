@@ -61,10 +61,16 @@ export function* validateVariableSteps(story, { nodes, outgoing, reachable, reve
       if (seen.has(field.variable)) issue("duplicate-field", path, `@${field.variable} blir spurt om flere ganger i samme blokk.`);
       seen.add(field.variable);
     }
-    supplied.set(node.id, seen);
+    supplied.set(node.id, new Set([...seen, ...Object.keys(node.effects?.variables ?? {})]));
     if (node.type === "start" && node.id !== story.start) issue("start-position", `${paths.get(node.id)}/type`, "En startblokk må være historiens start. Bruk en inndatablokk for spørsmål senere i historien.");
     if (node.type === "start" && reverse.get(node.id).length) issue("start-incoming", paths.get(node.id), "Startblokken kan ikke ha innkommende koblinger.");
   }
+  // Keep individual incoming edges: two choices from the same parent can
+  // guarantee different values, even when they lead to the same destination.
+  const incoming = new Map([...nodes.keys()].map(id => [id, []]));
+  for (const [from, edges] of outgoing) for (const edge of edges) incoming.get(edge.next).push({
+    from, supplied: new Set([...supplied.get(from), ...Object.keys(edge.effects?.variables ?? {})]),
+  });
   // Must-analysis: intersect values guaranteed by every reachable predecessor.
   // Start at the lattice top for other nodes so loops cannot invent values.
   const available = new Map([...reachable].map(id => [id, new Set(id === story.start ? Object.keys(initial) : all)]));
@@ -74,8 +80,8 @@ export function* validateVariableSteps(story, { nodes, outgoing, reachable, reve
     for (const id of reachable) {
       yield;
       if (id === story.start) continue;
-      const parents = reverse.get(id).filter(parent => reachable.has(parent));
-      const next = new Set(all.filter(name => parents.length && parents.every(parent => available.get(parent).has(name) || supplied.get(parent).has(name))));
+      const parents = incoming.get(id).filter(parent => reachable.has(parent.from));
+      const next = new Set(all.filter(name => parents.length && parents.every(parent => available.get(parent.from).has(name) || parent.supplied.has(name))));
       if (next.size !== available.get(id).size || [...next].some(name => !available.get(id).has(name))) { available.set(id, next); changed = true; }
     }
   }
@@ -111,7 +117,7 @@ export function* validateVariableSteps(story, { nodes, outgoing, reachable, reve
     for (const [field, name] of references) {
       if (!Object.hasOwn(definitions, name)) issue("unknown-variable", `${path}/${field}`, `Ukjent variabel @${name}. Opprett den under «Variabler», eller rett navnet.`);
       else if (reachable.has(node.id) && !available.get(node.id).has(name)) {
-        const missing = reverse.get(node.id).filter(parent => reachable.has(parent) && !available.get(parent).has(name) && !supplied.get(parent).has(name));
+        const missing = [...new Set(incoming.get(node.id).filter(parent => reachable.has(parent.from) && !available.get(parent.from).has(name) && !parent.supplied.has(name)).map(parent => parent.from))];
         issue("unset-variable", `${path}/${field}`, `@${name} har ikke garantert en verdi her.${missing.length ? ` Veien via ${missing.map(id => `«${nodes.get(id).title || id}»`).join(", ")} mangler utfylling.` : " Spør om verdien i en tidligere blokk."}`);
       }
     }
