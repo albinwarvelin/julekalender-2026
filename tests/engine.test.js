@@ -186,12 +186,21 @@ test("automatisk løkke avbrytes og hele spillerhandlingen rulles tilbake", () =
   assert.deepEqual(game.getState(), before);
 });
 
-test("baklengs klokkeslett avvises uten delvis endring av tilstanden", () => {
-  const story = copyDemo(); story.nodes.find(node => node.id === "disco_party").time = "09:00";
-  const game = createGame(story); choose(game, "help_friend"); choose(game, "continue"); choose(game, "follow_group");
-  const before = game.getState();
-  assert.throws(() => choose(game, "continue"), { code: "time-backwards" });
-  assert.deepEqual(game.getState(), before);
+test("tidligere klokkeslett og overganger etter midnatt er tillatt", () => {
+  for (const time of ["09:00", "00:30"]) {
+    const story = copyDemo();
+    story.nodes.find(node => node.id === "group_walk").time = "23:55";
+    story.nodes.find(node => node.id === "disco_party").time = time;
+    const game = createGame(story); choose(game, "help_friend"); choose(game, "continue"); choose(game, "follow_group");
+    const before = game.getState();
+    assert.equal(before.time, "23:55");
+    choose(game, "continue");
+    assert.equal(game.getState().nodeId, "disco_party");
+    assert.equal(game.getState().time, time);
+    assert.equal(game.getView().time, time);
+    assert.equal(game.getState().history.length, before.history.length + 1);
+    assert.deepEqual(playHistory(story, game.getState().history, game.getState().seed).getState(), game.getState());
+  }
 });
 
 test("en hendelse med alle valg sperret stopper overgangen uten delvise effekter", () => {

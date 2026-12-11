@@ -4,9 +4,10 @@ import { createConsoleInput } from "./input-form.js";
 import { renderSeed } from "./seed-view.js";
 import { createTextWriter } from "./text.js";
 import { typingFrames } from "./typing.js";
+import { createLeaderboardView } from "./leaderboard-view.js";
 
 // The published game and editor use the same DOM, controls and transcript.
-export function createPlayer(root, { createGame, animate = true, idPrefix = "", scroller, onClose } = {}) {
+export function createPlayer(root, { createGame, animate = true, idPrefix = "", scroller, onClose, leaderboard = null } = {}) {
   function element(tag, text = "", className = "", id) {
     const node = document.createElement(tag); node.textContent = text;
     if (className) node.className = className;
@@ -41,6 +42,16 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
   let game, view, scene, clock, stats, score, typing, timer, ready = false, disposed = false;
   let questionIndex = 0, answers = {}, questionShown = false, choiceButtons = [];
   let tap = null, suppressedClick = null;
+  let leaderboardOpen = false, startSequence = 0;
+  const boardButton = leaderboard ? element("button", "[ Toppliste ]", "text-button") : null;
+  if (boardButton) { boardButton.type = "button"; boardButton.hidden = true; header.append(boardButton); }
+  const board = leaderboard ? createLeaderboardView(consoleRoot, {
+    service: leaderboard, desktop,
+    onOpen() { leaderboardOpen = true; if (typing) finishTyping(); interaction.hidden = true; updatePromptVisibility(); },
+    onClose() { leaderboardOpen = false; if (ready) { renderControls(); focusControls(); } },
+    onRestart: () => start(),
+  }) : null;
+  boardButton?.addEventListener("click", () => board.show());
 
   function prefixParts(prefix, parts) { return parts && [{ text: prefix, highlight: false }, ...parts]; }
   function writeText(node, text, parts) { createTextWriter(node, text, parts).write(); return node; }
@@ -134,10 +145,14 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     writers.push(proseWriter(output, view.text, view.textParts));
     if (isInput(view)) appendQuestion(writers);
     prepareChoices(writers);
-    playOutput(writers, () => { renderControls(); renderSeed(scene, view.seed, "text-button ascii-button"); });
+    if (view.type === "end") board?.prepare(game.getState());
+    playOutput(writers, () => {
+      renderControls(); renderSeed(scene, view.seed, "text-button ascii-button");
+      if (view.type === "end") board?.complete();
+    });
   }
   function updatePromptVisibility() {
-    commandForm.hidden = !ready || view.type === "end" || (!desktop.matches && !(isInput(view) && view.fields.length));
+    commandForm.hidden = leaderboardOpen || !ready || view.type === "end" || (!desktop.matches && !(isInput(view) && view.fields.length));
     command.disabled = commandForm.hidden;
     mobileSubmit.hidden = desktop.matches || !isInput(view) || !view.fields.length;
     commandInput.update();
@@ -197,7 +212,7 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     }
   }
   function renderControls() {
-    interaction.hidden = view.type === "end";
+    interaction.hidden = leaderboardOpen || view.type === "end";
     for (const { button, enabled } of choiceButtons) button.disabled = !enabled;
     if (isInput(view)) {
       askQuestion();
@@ -214,14 +229,14 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     followOutput(() => renderScene(previous));
   }
   function choose(current, choice) {
-    if (disposed || !ready) return;
+    if (disposed || leaderboardOpen || !ready) return;
     try {
       game.choose({ nodeId: current.nodeId, revision: current.revision, choiceId: choice.id });
       followOutput(() => { scene.append(writeText(element("p", "", "decision"), `> ${choice.text}`, prefixParts("> ", choice.textParts))); advance(); });
     } catch (failure) { error.textContent = failure.message; }
   }
   function submitAnswer() {
-    if (disposed || !ready || !isInput(view) || commandInput.isComposing()) return;
+    if (disposed || leaderboardOpen || !ready || !isInput(view) || commandInput.isComposing()) return;
     try {
       const field = view.fields[questionIndex];
       const value = field ? inputValues([field], { [field.variable]: field }, { [field.variable]: command.value }) : {};
@@ -244,14 +259,27 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
   }
   function start(initialGame) {
     if (disposed) return;
+    const sequence = ++startSequence;
+    stopTyping(); ready = false; board?.reset(); tap = null; suppressedClick = null;
+    if (boardButton) boardButton.hidden = true;
+    function activate(next) {
+      if (disposed || sequence !== startSequence) return;
+      game = next; view = game.getView(); transcript.replaceChildren();
+      error.textContent = ""; command.value = ""; loading.hidden = true; restart.hidden = false; restart.disabled = false;
+      if (boardButton) boardButton.hidden = !leaderboard.session?.showLeaderboardOnStart;
+      followOutput(() => renderScene());
+    }
     const next = initialGame ?? createGame();
-    stopTyping(); tap = null; suppressedClick = null; game = next; view = game.getView(); transcript.replaceChildren();
-    error.textContent = ""; command.value = ""; loading.hidden = true; restart.hidden = false;
-    followOutput(() => renderScene());
+    if (!next?.then) { activate(next); return; }
+    loading.textContent = "Starter runden …"; loading.hidden = false; interaction.hidden = true; restart.disabled = true;
+    return next.then(activate, failure => {
+      if (disposed || sequence !== startSequence) return;
+      loading.hidden = true; restart.disabled = false; error.textContent = `Kunne ikke starte spillet. ${failure.message}`;
+    });
   }
   commandForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (disposed || !game || !ready || view.type === "end" || commandInput.isComposing()) return;
+    if (disposed || leaderboardOpen || !game || !ready || view.type === "end" || commandInput.isComposing()) return;
     if (isInput(view)) { submitAnswer(); return; }
     if (!desktop.matches) return;
     const value = command.value.trim();
@@ -262,7 +290,7 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
   });
   command.addEventListener("keydown", event => { if (event.key === "Enter" && (event.repeat || event.isComposing || commandInput.isComposing())) event.preventDefault(); });
   const rootKeyDown = event => {
-    if (disposed || event.defaultPrevented || event.key !== "Enter" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !game) return;
+    if (disposed || leaderboardOpen || event.defaultPrevented || event.key !== "Enter" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !game) return;
     if (typing) {
       if (event.target?.tagName?.toUpperCase() === "BUTTON") return;
       event.preventDefault(); if (!event.repeat) finishTyping(); return;
@@ -309,7 +337,7 @@ export function createPlayer(root, { createGame, animate = true, idPrefix = "", 
     start,
     showError(message) { error.textContent = message; loading.hidden = true; },
     dispose() {
-      disposed = true; stopTyping(); tap = null; suppressedClick = null; commandInput.dispose();
+      disposed = true; stopTyping(); tap = null; suppressedClick = null; commandInput.dispose(); board?.dispose();
       root.removeEventListener?.("keydown", rootKeyDown); root.removeEventListener?.("click", clickCapture, true);
       for (const [name, listener] of Object.entries(pointerListeners)) root.removeEventListener?.(name, listener, true);
       motion.removeEventListener?.("change", motionChanged); desktop.removeEventListener?.("change", desktopChanged);

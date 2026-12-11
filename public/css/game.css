@@ -47,6 +47,10 @@
 .console-player .ascii-button::after { content: " ]"; }
 .console-player .mobile-submit { margin-top: 0.825em; }
 .console-player .seed-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 2ch; margin-top: 1.65em; }
+.console-player .leaderboard-panel { margin-top: 1.65em; }
+.console-player .leaderboard-panel > div { margin-top: 0.825em; }
+.console-player .leaderboard-panel button { display: block; text-align: left; white-space: pre-wrap; }
+.console-player .leaderboard-panel .console-command { margin-top: 0.825em; }
 @keyframes console-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .console-player .block-cursor { animation: none; } }
 @media (hover: none), (pointer: coarse) { .console-player button { min-height: 44px; } }

@@ -92,10 +92,7 @@ export function createGame(input, { seed } = {}) {
         id = outcome.next;
         continue;
       }
-      if (node.time) {
-        if (state.time && node.time < state.time) throw new GameError("time-backwards", "Denne overgangen ville sendt klokken bakover.");
-        state.time = node.time;
-      }
+      if (node.time) state.time = node.time;
       if (node.location) state.location = node.location;
       state.nodeId = node.id;
       state.status = node.type === "end" ? "ended" : "playing";

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { demo, copyDemo, inputStory, randomStory, loopStory } from "./helpers.js";
+import { demo, copyDemo, inputStory, randomStory, loopStory, leaderboardStory } from "./helpers.js";
 
 // Minimal DOM-dobbel for å kjøre den faktiske adapteren uten en nettlesertjeneste.
 // Denne sjekker hendelser og tekst, ikke layout, native fokus eller mobilvisning.
@@ -36,7 +36,7 @@ class Element {
 }
 
 let sequence = 0;
-async function load(t, { story = demo, status = 200, animate = false, desktop = true, preview } = {}) {
+async function load(t, { story = demo, status = 200, animate = false, desktop = true, preview, api } = {}) {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [match[1], new Element("div")]));
   const saved = { document: globalThis.document, fetch: globalThis.fetch, consoleError: console.error,
@@ -61,8 +61,13 @@ async function load(t, { story = demo, status = 200, animate = false, desktop = 
     },
   };
   const fetches = [];
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url, options) => {
     fetches.push(url);
+    if (url.pathname.endsWith("/api/game.php")) {
+      if (!api) return { ok: false, json: async () => ({ ok: false, error: "Lokal test uten PHP." }) };
+      const result = await api(JSON.parse(options.body));
+      return { ok: result.ok !== false, json: async () => ({ ok: true, ...result }) };
+    }
     assert.ok(url.pathname.endsWith("/public/story/demo.json"));
     return { ok: status === 200, json: async () => structuredClone(story) };
   };
@@ -85,6 +90,14 @@ async function load(t, { story = demo, status = 200, animate = false, desktop = 
     fetches, scroller: document.scrollingElement,
     tick() { const [id, callback] = timers.entries().next().value; timers.delete(id); callback(); },
     finish() { get("terminal").fire("keydown", { key: "Enter", preventDefault() {} }); },
+    async flush() { for (let index = 0; index < 50; index++) await Promise.resolve(); },
+    boardSubmit(value) {
+      const input = get("leaderboard-command"); input.value = value;
+      // The native input is inside command-field and command-line, then form.
+      const all = node => node.children.flatMap(child => [child, ...all(child)]);
+      const form = all(get("terminal")).find(node => node.tagName === "form" && all(node).includes(input));
+      form.fire("submit", { preventDefault() {} });
+    },
     pointer(type, target, options = {}) {
       get("terminal").fire(type, { pointerType: "touch", pointerId: 1, clientX: 30, clientY: 30, timeStamp: 100, target, ...options });
     },
@@ -658,6 +671,111 @@ test("ekte spillvisning laster testkopien lokalt med seed og laster aldri demohi
   assert.match(ui.get("transcript").textContent, /Seed: 1234/);
   ui.get("restart").fire("click");
   assert.equal(ui.get("transcript").children.length, 1);
+});
+
+function leaderboardMock(story, { showOnStart = false, failFirstSave = false, deferredSave } = {}) {
+  const calls = []; let rounds = 0, failures = 0;
+  let own = { id: "own", name: "Albin 1", rank: 4, score: 10.3, roundNumber: 1 };
+  const others = [500, 300, 20].map((score, index) => ({ id: `run_${index}`, name: `Spiller ${index + 1}`, rank: index + 1, score, roundNumber: 1 }));
+  return { calls, async api(input) {
+    calls.push(structuredClone(input));
+    if (input.action === "start") return { enabled: true, runId: `round_${++rounds}`, token: "private_token", seed: 42, story, showLeaderboardOnStart: showOnStart };
+    if (input.action === "finish") {
+      if (deferredSave) return deferredSave;
+      if (failFirstSave && failures++ === 0) return { ok: false, error: "Midlertidig nettbrudd." };
+      return { entry: own };
+    }
+    if (input.action === "list") return { entries: input.limit === 3 ? others : [...others, own] };
+    if (input.action === "route") return { titles: ["Navn", "Velg", "En god dag"] };
+    if (input.action === "surname") { own = { ...own, name: "Albin Hansen 1" }; return { entry: own }; }
+    throw new Error(`Uventet API-handling: ${input.action}`);
+  } };
+}
+const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+function boardElements(ui) {
+  const panel = descendants(ui.get("terminal")).find(node => node.className === "leaderboard-panel");
+  return { panel, button: label => {
+    const button = descendants(panel).find(node => node.tagName === "button" && node.textContent === label);
+    assert.ok(button, `Mangler topplisteknapp: ${label}`); return button;
+  } };
+}
+function finishLeaderboardStory(ui, animate = false) {
+  if (animate) ui.finish();
+  ui.submit("alBIN"); if (animate) ui.finish();
+  ui.submit("25"); if (animate) ui.finish();
+  ui.submit("PRIVATE_STATISTICS_ONLY"); if (animate) ui.finish();
+  ui.click(1);
+}
+
+for (const desktop of [true, false]) test(`toppliste på ${desktop ? "PC" : "mobil"}: automatisk lagring, spoilerbekreftelse, full liste og etternavn`, async t => {
+  const story = leaderboardStory(), mock = leaderboardMock(story);
+  const ui = await load(t, { story, animate: true, desktop, api: mock.api });
+  const { panel, button } = boardElements(ui);
+  assert.equal(panel.hidden, true);
+  assert.ok(descendants(ui.get("terminal")).filter(node => node.textContent === "[ Toppliste ]").every(node => node.hidden));
+  finishLeaderboardStory(ui, true);
+  assert.equal(mock.calls.filter(call => call.action === "finish").length, 1, "Lagring starter før sluttteksten er ferdig");
+  assert.equal(panel.hidden, true);
+  const save = mock.calls.find(call => call.action === "finish");
+  assert.deepEqual(Object.keys(save).sort(), ["action", "history", "runId", "token"]);
+  assert.equal(save.history[0].values.secret, "PRIVATE_STATISTICS_ONLY");
+  ui.finish(); await ui.flush();
+  assert.equal(panel.hidden, false); assert.match(panel.textContent, /Topp 3/);
+  assert.match(panel.textContent, /Lagret som Albin 1: 10,3 poeng/);
+  assert.doesNotMatch(panel.textContent, /PRIVATE_STATISTICS_ONLY|private_token/);
+  assert.equal(ui.get("command-form").hidden, true);
+  if (desktop) ui.boardSubmit("toppliste"); else button("[ Toppliste ]").fire("click");
+  await ui.flush();
+  assert.equal(mock.calls.filter(call => call.action === "list").at(-1).limit, null);
+  if (desktop) ui.boardSubmit("4"); else button("[4] Albin 1 · 10,3 poeng").fire("click");
+  assert.match(panel.textContent, /Spoilervarsel/);
+  assert.equal(mock.calls.filter(call => call.action === "route").length, 0);
+  if (desktop) ui.boardSubmit("nei"); else button("[ Nei, tilbake ]").fire("click");
+  assert.doesNotMatch(panel.textContent, /Spoilervarsel/);
+  button("[4] Albin 1 · 10,3 poeng").fire("click");
+  if (desktop) ui.boardSubmit("ja"); else button("[ Ja, vis ruten ]").fire("click");
+  await ui.flush();
+  assert.deepEqual(mock.calls.find(call => call.action === "route"), { action: "route", id: "own", confirmSpoilers: true });
+  assert.match(panel.textContent, /1\. Navn2\. Velg3\. En god dag/);
+  button("[ Tilbake til topplisten ]").fire("click"); await ui.flush();
+  button("[ Legg til etternavn ]").fire("click");
+  assert.match(panel.textContent, /Etternavn/); assert.equal(ui.get("leaderboard-command").disabled, false);
+  ui.boardSubmit("hANSEN"); await ui.flush();
+  assert.match(panel.textContent, /Lagret som Albin Hansen 1/);
+  assert.equal(mock.calls.find(call => call.action === "surname").runId, save.runId);
+  button("[ Spill på nytt ]").fire("click"); await ui.flush();
+  assert.equal(panel.hidden, true); assert.equal(mock.calls.filter(call => call.action === "start").length, 2);
+  assert.equal(ui.get("transcript").children.length, 1);
+});
+
+test("innstillingsflagget åpner topplisten før avslutning og returnerer til samme spørsmål", async t => {
+  const story = leaderboardStory(), mock = leaderboardMock(story, { showOnStart: true });
+  const ui = await load(t, { story, api: mock.api });
+  const headerButton = descendants(ui.get("terminal")).find(node => node.tagName === "button" && node.textContent === "[ Toppliste ]");
+  assert.equal(headerButton.hidden, false); headerButton.fire("click"); await ui.flush();
+  const { panel, button } = boardElements(ui); assert.equal(panel.hidden, false); assert.equal(ui.get("command-form").hidden, true);
+  button("[ Tilbake til spillet ]").fire("click");
+  assert.equal(panel.hidden, true); assert.equal(ui.get("command").attributes["aria-label"], "Fornavn?");
+  assert.equal(ui.get("command-form").hidden, false); assert.equal(mock.calls.some(call => call.action === "finish"), false);
+});
+
+test("lagringsfeil kan prøves igjen med samme runde og uten å spille på nytt", async t => {
+  const story = leaderboardStory(), mock = leaderboardMock(story, { failFirstSave: true });
+  const ui = await load(t, { story, api: mock.api }); finishLeaderboardStory(ui); await ui.flush();
+  const { panel, button } = boardElements(ui); assert.match(panel.textContent, /Midlertidig nettbrudd/);
+  button("[ Prøv igjen ]").fire("click"); await ui.flush();
+  const saves = mock.calls.filter(call => call.action === "finish"); assert.equal(saves.length, 2); assert.deepEqual(saves[0], saves[1]);
+  assert.match(panel.textContent, /Lagret som Albin 1/);
+});
+
+test("et sent lagringssvar fra forrige runde kan ikke åpne topplisten i den nye", async t => {
+  const story = leaderboardStory(); let release;
+  const mock = leaderboardMock(story, { deferredSave: new Promise(resolve => { release = resolve; }) });
+  const ui = await load(t, { story, api: mock.api }); finishLeaderboardStory(ui);
+  ui.get("restart").fire("click"); await ui.flush();
+  release({ entry: { id: "old", name: "Gammel 1", score: 10, rank: 1 } }); await ui.flush();
+  assert.equal(boardElements(ui).panel.hidden, true); assert.doesNotMatch(ui.get("terminal").textContent, /Gammel 1/);
+  assert.equal(mock.calls.some(call => call.action === "list"), false);
 });
 
 test("manglende testkopi viser feil og starter ikke demoen i stedet", async t => {
