@@ -44,7 +44,7 @@ function meetsLegacy(condition, state) {
 }
 
 /** Motor uten DOM, nettverk eller lagring. Alle endringer fullføres før intern tilstand erstattes. */
-export function createGame(input, { seed } = {}) {
+export function createGame(input, { seed, onVisit } = {}) {
   const validation = validateStory(input);
   if (!validation.valid) {
     const error = new GameError("invalid-story", "Historien inneholder feil og kan ikke startes.");
@@ -80,6 +80,7 @@ export function createGame(input, { seed } = {}) {
     let steps = 0;
     while (true) {
       const node = nodes.get(id);
+      if (onVisit) onVisit(node.id);
       if (node.type === "check" || node.type === "random") {
         if (++steps > MAX_AUTOMATIC_STEPS) {
           throw new GameError("automatic-loop", "For mange automatiske overganger. Historien kan ha en uendelig løkke.");

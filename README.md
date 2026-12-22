@@ -24,6 +24,8 @@ Konsollendringen krever `public/css/game.css`, `public/js/text.js`, `public/js/t
 
 ## Lokal utvikling
 
+For intern statistikk: dobbeltklikk **Start analyse.cmd**. Det [lokale analyseverktøyet](tools/analytics/README.md) bruker spillets eksisterende databasepålogging til å hente runder med faste lesespørringer og viser en sorterbar rundetabell, verdifiltre og fordelinger av poeng, stats og svar. Påloggingen oppgis én gang og huskes lokalt. Ingen ny databasebruker er nødvendig; NTNU-nett/VPN kreves.
+
 Du trenger Node.js 22 eller nyere til utviklingsverktøyene. Kjør fra prosjektmappen:
 
 ```powershell

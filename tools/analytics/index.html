@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="nb">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O-Dag · Analyse</title><link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><h1>O-Dag · Analyse</h1><button id="refresh">Oppdater fra databasen</button><span id="source">Kobler til …</span></header>
+<p id="message" role="status" aria-live="polite"></p>
+<main>
+  <div class="toolbar">
+    <label>Finn navn<input id="search" type="search" placeholder="Søk …"></label>
+    <label>Status<select id="status"><option value="">Alle runder</option><option selected>Fullført</option><option>Ikke fullført</option></select></label>
+    <label id="story-control" hidden>Historieutgave<select id="story"></select></label>
+    <label>Fra dato<input id="from" type="date"></label><label>Til dato<input id="to" type="date"></label>
+    <button id="clear">Nullstill filtre</button>
+  </div>
+  <details id="filter-panel"><summary>Filtrer på stats, svar, variabler eller valg</summary>
+    <div class="toolbar">
+      <label>Felt<select id="filter-field"></select></label>
+      <label>Sammenligning<select id="filter-op"><option value="=">Er lik</option><option value="!=">Er ulik</option><option value="contains">Inneholder</option><option value=">">Større enn</option><option value=">=">Minst</option><option value="<">Mindre enn</option><option value="<=">Høyst</option><option value="missing">Ikke registrert</option><option value="present">Er registrert</option></select></label>
+      <label>Verdi<input id="filter-value" list="filter-values" placeholder="Velg eller skriv en verdi"><datalist id="filter-values"></datalist></label>
+      <button id="add-filter">Legg til filter</button>
+    </div>
+    <div id="filters" class="toolbar"></div>
+  </details>
+  <section>
+    <div class="toolbar"><h2>Runder</h2><span id="run-count"></span><label>Sorter etter<select id="sort-field"></select></label><button id="sort-direction" aria-label="Bytt sorteringsretning">Synkende ↓</button></div>
+    <details><summary>Velg kolonner</summary><div id="columns" class="column-list"></div></details>
+    <div id="runs" class="table-wrap"></div>
+  </section>
+  <section>
+    <div class="toolbar"><h2>Fordeling</h2><label>Vis verdi<select id="metric"></select></label><label>Gruppér etter<select id="group"></select></label><label>Histogramgrupper<input id="bins" type="number" min="2" max="100" value="10"></label><button id="clear-group" hidden>Vis alle grupper</button></div>
+    <p id="distribution-note"></p><div id="groups" class="table-wrap groups"></div>
+    <p id="chart-note"></p><div id="chart"></div>
+  </section>
+  <section id="node-analysis">
+    <div class="toolbar"><h2>Nodebesøk</h2><label>Tell<select id="node-metric"><option value="visits">Alle besøk</option><option value="rounds">Runder innom noden</option></select></label><button id="node-minus" aria-label="Zoom ut i nodegrafen">−</button><span id="node-zoom">75 %</span><button id="node-plus" aria-label="Zoom inn i nodegrafen">+</button><button id="node-fit">Tilpass</button><button id="node-reset">100 %</button><button id="node-svg">Last ned graf</button></div>
+    <p id="node-summary" role="status">Henter historien …</p>
+    <p class="node-help">Kun titler i nodene · tallet viser besøk · grønn = besøkt · rød = ubesøkt. Dra for å flytte, eller bruk Ctrl + rull for å zoome. Grafen følger filtrene ovenfor.</p>
+    <div id="node-graph" class="node-viewport" tabindex="0" role="region" aria-label="Nodegraf med titler og besøkstall"></div>
+    <details><summary id="node-unvisited-title">Ubesøkte noder</summary><div id="node-unvisited" class="toolbar"></div></details>
+  </section>
+  <details id="advanced"><summary>Avansert · lagrede analyser, eksport og SQL</summary>
+    <div class="toolbar"><input id="analysis-name" aria-label="Navn på analysen" placeholder="Navn på analysen"><button id="save">Lagre oppsett</button><select id="saved" aria-label="Lagrede analyser"></select><button id="open-saved">Åpne</button><button id="delete-saved">Slett oppsett</button></div>
+    <div class="toolbar"><button id="export-config">Eksporter oppsett</button><label class="button">Importer oppsett<input id="import-config" type="file" accept=".json" hidden></label><button id="csv">Last ned viste runder som CSV</button><button id="svg">Last ned diagram</button></div>
+    <details><summary>Egen SQL-spørring</summary>
+      <p>SQLite, kun lesing. Spørringen kjøres mot alle innlastede runder i minnet og bruker ikke filtrene ovenfor. Tilgjengelig: runs, choices, answers, run_values, route_visits og transitions.</p>
+      <label for="sql">SQL</label><textarea id="sql" rows="5" spellcheck="false">SELECT id, first_name, round_number, score FROM runs WHERE completed_at IS NOT NULL ORDER BY score DESC;</textarea>
+      <button id="run-sql">Kjør SQL</button><button id="save-sql">Lagre SQL-oppsett</button><span id="sql-note"></span>
+      <div class="toolbar"><label>Diagram<select id="sql-type"><option value="table">Tabell</option><option value="bar">Stolper</option><option value="line">Linje</option><option value="scatter">Punktdiagram</option><option value="histogram">Histogram</option></select></label><label>X<select id="sql-x"></select></label><label>Y<select id="sql-y"></select></label><button id="sql-csv">Last ned SQL-resultat</button></div>
+      <div id="sql-chart"></div><div id="sql-result" class="table-wrap"></div>
+    </details>
+    <details><summary>Frakoblet bruk med eldre dataeksport</summary><label class="button">Åpne dataeksport<input id="snapshot" type="file" accept=".json" hidden></label></details>
+    <details><summary>Om dataene</summary><p>Navn identifiserer ikke unike personer. Bare fullførte runder har lagrede valg, svar og sluttilstand. «Svar» viser innsendte verdier, mens «Sluttverdi» viser verdien etter spillets effekter. Gjentatte svar eller valg vises samlet i tabellen og i full rekkefølge når du utvider raden.</p><p>Gruppene teller hver runde én gang per verdi. En runde med flere ulike svar/valg kan tilhøre flere grupper; prosentene kan da summere til mer enn 100 %. Gjennomsnitt og median utelater manglende verdier. Varighet inkluderer pauser. Datofiltrene gjelder rundens start og bruker PC-ens lokale tid.</p><p>Diagrammer viser inntil 300 grupper eller 2 000 punkter, uten å begrense beregningene eller rundetabellen. Egne SQL-resultater har grense på 10 000 rader og omtrent tre sekunder. SQL-tabellen viser de første 500 radene; SQL-CSV inkluderer alle returnerte rader.</p></details>
+  </details>
+</main>
+</body>
+</html>

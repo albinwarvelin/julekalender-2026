@@ -1,0 +1,26 @@
+{
+  "odag_game_run": {
+    "description": "Spillrunder. Svar, valg og sluttilstand finnes bare for fullførte runder. Tidspunkter er Unix-sekunder.",
+    "columns": {"id":"TEXT","seed":"INTEGER","story_hash":"TEXT","started_at":"INTEGER","completed_at":"INTEGER","first_name":"TEXT","last_name":"TEXT","name_key":"TEXT","round_number":"INTEGER","score":"REAL","ending_id":"TEXT","history":"TEXT","variables":"TEXT","stats":"TEXT","flags":"TEXT","route":"TEXT"}
+  },
+  "odag_game_name": {
+    "description": "Nummerserier for normaliserte navn. Navn er ikke unike personer; hull kan skyldes navneendringer.",
+    "columns": {"name_key":"TEXT","last_number":"INTEGER"}
+  },
+  "odag_editor_project": {
+    "description": "Nåværende editorprosjekt og blokkversjoner som JSON. Ingen samling av tidligere prosjektutgaver.",
+    "columns": {"id":"INTEGER","revision":"INTEGER","document":"TEXT","versions":"TEXT"}
+  },
+  "odag_editor_presence": {
+    "description": "Sist kjente tilstedeværelse i editoren, ikke en aktivitetshistorikk.",
+    "columns": {"name":"TEXT","node_id":"TEXT","seen_at":"INTEGER"}
+  },
+  "odag_editor_activity": {
+    "description": "Siste lagrede endring per forfatter, ikke antall endringer eller tidsbruk.",
+    "columns": {"name":"TEXT","changed_at":"INTEGER","changed_revision":"INTEGER"}
+  },
+  "odag_hosting_test": {
+    "description": "Den opprinnelige hostingtesten.",
+    "columns": {"id":"INTEGER","message":"TEXT"}
+  }
+}
