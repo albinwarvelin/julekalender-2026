@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 CONFIG_PATH = Path(__file__).resolve().parents[2] / '.local' / 'analytics-connection.json'
-STORY_URL = 'https://albinw.folk.ntnu.no/o-dag/story/demo.json'
 
 
 def published_story(url):
+    if not isinstance(url, str) or not url.strip():
+        return None, 'Ingen historiefil er konfigurert. Bruk Start analyse.cmd --configure for å angi adressen til nodegrafen.'
     try:
         with urllib.request.urlopen(url, timeout=8) as response:
             source = response.read(8 * 1024 * 1024 + 1)
@@ -31,14 +32,25 @@ def configure(path=CONFIG_PATH):
     if not isinstance(previous, dict):
         previous = {}
     print('\nBruk samme databasepålogging som spillet, fra odag-private/database.php. Lagres lokalt og huskes.')
-    config = {key: previous[key] for key in ['ssl_ca', 'story_url'] if key in previous}
-    for key, label, default in [('host', 'MySQL-server', 'mysql.stud.ntnu.no'), ('database', 'Database', 'albinw_odag'), ('username', 'Databasebruker', 'albinw')]:
+    config = {}
+    if 'ssl_ca' in previous:
+        config['ssl_ca'] = previous['ssl_ca']
+    for key, label, default in [('host', 'MySQL-server', 'mysql.stud.ntnu.no'), ('database', 'Database', ''), ('username', 'Databasebruker', '')]:
         default = previous.get(key, default)
-        config[key] = input(f'{label} [{default}]: ').strip() or default
+        prompt = f'{label} [{default}]: ' if default else f'{label}: '
+        config[key] = input(prompt).strip() or default
+        if not config[key]:
+            raise ValueError(f'{label} mangler. Start med --configure for nytt oppsett.')
     config['port'] = previous.get('port', 3306)
     config['password'] = getpass.getpass('Databasepassord (skjules): ') or previous.get('password', '')
     if not config['password']:
         raise ValueError('Databasepassord mangler. Start med --configure for nytt oppsett.')
+    previous_url = previous.get('story_url') or ''
+    url_prompt = 'Publisert historiefil (URL, valgfri'
+    url_prompt += f', - for å fjerne) [{previous_url}]: ' if previous_url else '): '
+    story_url = input(url_prompt).strip() or previous_url
+    if story_url and story_url != '-':
+        config['story_url'] = story_url
     path.parent.mkdir(parents=True, exist_ok=True)
     # Never make a partially written configuration the active file.
     temporary = path.with_suffix('.tmp')
@@ -88,5 +100,5 @@ class MySQLSource:
             if code in (2002, 2003, 2006, 2013):
                 raise ValueError('Kan ikke nå MySQL. Koble til NTNU-nett/VPN og trykk Oppdater. Kontroller også server og port i oppsettet.') from None
             raise ValueError(f'MySQL kunne ikke lese spillrundene (feilkode {code}). Kontroller tabellformat og SELECT-tilgang.') from None
-        story, story_error = published_story(config.get('story_url', STORY_URL))
+        story, story_error = published_story(config.get('story_url'))
         return {'format': 'odag-analytics-v1', 'exported_at': datetime.now(timezone.utc).isoformat(), 'tables': {'odag_game_run': rows}, 'published_story': story, 'story_error': story_error}

@@ -1,6 +1,6 @@
 # Lokalt analyseverktøy
 
-Dobbeltklikk **Start analyse.cmd** i prosjektroten. Første gang klargjøres et eget Python-miljø, og terminalen spør etter databasepålogging. Deretter åpnes nettsiden med spillrundene ferdig innlastet. Python 3.11 eller nyere må være installert.
+Dobbeltklikk **Start analyse.cmd** i prosjektroten. Første gang klargjøres et eget Python-miljø, og terminalen spør etter databasepålogging og en valgfri adresse til den publiserte historiefilen. Deretter åpnes nettsiden med spillrundene ferdig innlastet. Python 3.11 eller nyere må være installert.
 
 Senere trenger du bare å dobbeltklikke samme fil. Hvis verktøyet allerede kjører, åpnes den eksisterende utgaven. Ved kodeoppdateringer avsluttes den gamle utgaven automatisk før den nye starter. Lagret databasepålogging beholdes, og flere servere kan ikke bruke samme analyseport samtidig.
 
@@ -19,11 +19,13 @@ Start **Start analyse.cmd**. Første gang fyller du inn de samme verdiene som st
 | Databasebruker | username |
 | Databasepassord | password |
 
-Standardforslagene er mysql.stud.ntnu.no, albinw_odag og albinw; bruk verdiene fra din eksisterende konfigurasjon dersom de er annerledes. Passordet skjules under inntasting. Påloggingen huskes i .local/analytics-connection.json, utenfor offentlige mapper og Git, og sendes aldri til nettleseren. Konfigurasjonen kan også angi port og ssl_ca (CA-fil for verifisert TLS).
+Bruk verdiene fra din eksisterende databasekonfigurasjon. Standardforslaget for MySQL-server er `mysql.stud.ntnu.no`. Passordet skjules under inntasting. Oppsettet huskes i `.local/analytics-connection.json`, utenfor offentlige mapper og Git. Databasepåloggingen sendes aldri til nettleseren. Konfigurasjonen kan også angi `port` og `ssl_ca` (CA-fil for verifisert TLS).
+
+For nodegrafen kan du oppgi URL-en til den publiserte JSON-historiefilen under oppsettet. Adressen lagres som `story_url` i den lokale konfigurasjonen. Dette er valgfritt.
 
 Den private konfigurasjonsfilen ligger foreløpig bare på NTNU-serveren. Derfor må påloggingen oppgis én gang på PC-en. Senere starter du bare verktøyet.
 
-For å endre pålogging senere, kjør i PowerShell fra prosjektroten:
+For å endre pålogging eller historiefilens URL senere, kjør i PowerShell fra prosjektroten:
 
 ~~~powershell
 & ".\Start analyse.cmd" --configure
@@ -43,7 +45,7 @@ For å endre pålogging senere, kjør i PowerShell fra prosjektroten:
 
 Historien hentes automatisk fra den publiserte spillfilen ved Oppdater. Filens SHA-256 sammenlignes med rundens story_hash, slik at eldre historieutgaver ikke blandes inn i dekningen. Automatiske betingelser og trekninger rekonstrueres lokalt med samme spillmotor, seed og innsendte handlinger. Bare runder som gjenskapes med samme lagrede rute, avslutning, poeng og sluttverdier telles. Grafen oppgir antall utelatte runder. Ufullførte runder mangler lagrede handlinger og kan ikke tas med. Den vanlige spillvisningen bruker ikke den valgfrie besøksobservatøren i motoren.
 
-En annen publisert historiefil kan angis med story_url i den private tilkoblingskonfigurasjonen. Ingen ekstra innskriving er nødvendig for dagens spilladresse. Dersom historien ikke kan hentes, fungerer fortsatt rundetabellen og øvrige analyser.
+Dersom historiefilens URL ikke er angitt eller historien ikke kan hentes, fungerer fortsatt rundetabellen og øvrige analyser. Sett eller endre URL-en med `Start analyse.cmd --configure`.
 
 Det finnes ingen forhåndsanalyser eller editorstatistikk i hovedgrensesnittet.
 
